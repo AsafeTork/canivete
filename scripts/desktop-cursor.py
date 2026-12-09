@@ -305,6 +305,43 @@ def main():
         # máscara de botão durante o press (convenção X11); release solta a máscara
         return (0x100 << (button - 1)) if pressed else 0
 
+    def do_hover(tx, ty, duration_ms=None, dwell_ms=900):
+        # hover de verdade: glide real até o alvo, PAUSA (apps reagem: cor/underline/
+        # tooltip), volta ao lugar do dono — a seta desenhada não gera esse efeito.
+        nonlocal visible
+        real_before = real_pointer()
+        target, ox, oy = find_target(tx, ty)
+        try:
+            win.unmap()
+            visible = False
+            disp.flush()
+        except Exception:
+            pass
+        dwell = max(0, min(int(dwell_ms or 0), 5000))
+        try:
+            ms = glide_real(tx, ty, duration_ms)
+            if dwell:
+                time.sleep(dwell / 1000.0)
+        finally:
+            if real_before["x"] is not None:
+                try:
+                    root.warp_pointer(real_before["x"], real_before["y"])
+                    disp.flush()
+                except Exception:
+                    pass
+            pos[0], pos[1] = int(tx), int(ty)
+            show()
+        real_after = real_pointer()
+        return {
+            "method": "xtest-glide-hover-restore",
+            "durationMs": ms,
+            "dwellMs": dwell,
+            "target": {"id": hex(target.id), "title": win_title(target)},
+            "realBefore": real_before,
+            "realAfter": real_after,
+            "realMoved": real_before != real_after,
+        }
+
     def do_click(tx, ty, button, double, duration_ms=None):
         nonlocal visible
         real_before = real_pointer()
@@ -403,6 +440,17 @@ def main():
                         "visible": True,
                         "durationMs": ms,
                         "real": real_pointer(),
+                    }
+                )
+            elif op == "hover":
+                tx, ty = int(cmd["x"]), int(cmd["y"])
+                info = do_hover(tx, ty, cmd.get("durationMs"), cmd.get("dwellMs", 900))
+                respond(
+                    {
+                        "ok": True,
+                        "pos": {"x": pos[0], "y": pos[1]},
+                        "visible": True,
+                        **info,
                     }
                 )
             elif op == "click":

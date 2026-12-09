@@ -40,14 +40,21 @@ function resolveX11() {
   return cands[0] || { display: ":0", auth: "" };
 }
 
-function sessionInfo() {
+let _sessionCache = null;
+function sessionInfo(force = false) {
+  if (_sessionCache && !force) return _sessionCache;
   const caps = {};
   for (const b of ["xdotool", "wmctrl", "scrot", "xclip", "ydotool", "wtype", "grim"]) {
     try { caps[b] = spawnSync("bash", ["-lc", `command -v ${b}`], { encoding: "utf8", timeout: 3000 }).status === 0; } catch { caps[b] = false; }
   }
-  if (process.env.WAYLAND_DISPLAY) return { session: "wayland", display: process.env.WAYLAND_DISPLAY, auth: "", caps };
-  const x = resolveX11();
-  return { session: caps.xdotool || caps.wmctrl ? "x11" : "unknown", display: x.display, auth: x.auth, caps };
+  let info;
+  if (process.env.WAYLAND_DISPLAY) info = { session: "wayland", display: process.env.WAYLAND_DISPLAY, auth: "", caps };
+  else {
+    const x = resolveX11();
+    info = { session: caps.xdotool || caps.wmctrl ? "x11" : "unknown", display: x.display, auth: x.auth, caps };
+  }
+  _sessionCache = info;
+  return info;
 }
 
 const xenv = (s) => ({ DISPLAY: s.display, ...(s.auth ? { XAUTHORITY: s.auth } : {}) });
@@ -131,8 +138,9 @@ reg("cv_desktop", {
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hide"], default: "status" },
+      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-hide"], default: "status" },
       durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
+      dwellMs: { type: "number", description: "vcursor-hover: pausa no alvo p/ apps reagirem ao hover (default 900, máx 5000)" },
       width: { type: "number", description: "snapshot: largura alvo px (default 1280)" },
       format: { type: "string", enum: ["jpg", "png"], description: "snapshot: formato (default jpg)" },
       quality: { type: "number", description: "snapshot jpg: qualidade ffmpeg 1-31 menor=melhor (default 4)" },
@@ -151,7 +159,7 @@ reg("cv_desktop", {
   run: async (a = {}) => {
     const t0 = Date.now();
     const action = a.action || "status";
-    const s = sessionInfo();
+    const s = sessionInfo(action === "status"); // status re-sonda; o resto usa cache (era ~300ms/call)
     const fail = (summary, data = {}) => devOut({ status: "error", summary, data: { action, session: s.session, ...data }, telemetry: { execution_time_ms: Date.now() - t0 } });
     try {
       if (action === "status") {
@@ -264,11 +272,21 @@ reg("cv_desktop", {
           if (!r.ok) return fail(`cursor virtual não deslizou: ${r.error || "?"}`);
           return devOut({ summary: `cursor virtual deslizou suave p/ (${vx},${vy}) em ${r.durationMs}ms — seu cursor real segue em (${r.real.x},${r.real.y}), parado`, data: { action, pos: r.pos, durationMs: r.durationMs, real: r.real }, telemetry: { execution_time_ms: Date.now() - t0 } });
         }
+        if (action === "vcursor-hover") {
+          const dwell = a.dwellMs === undefined ? 900 : Math.min(Math.max(Math.round(Number(a.dwellMs) || 0), 0), 5000);
+          const r = await vcCall(s, { cmd: "hover", x: vx, y: vy, dwellMs: dwell, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+          if (!r.ok) return fail(`hover virtual falhou: ${r.error || "?"}`);
+          return devOut({
+            summary: `hover real em (${vx},${vy}) por ${r.dwellMs}ms (glide ${r.durationMs}ms, janela "${(r.target && r.target.title) || "?"}") — apps reagiram ao mouse parado; cursor real voltou p/ (${r.realAfter.x},${r.realAfter.y})`,
+            data: { action, pos: r.pos, durationMs: r.durationMs, dwellMs: r.dwellMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
+            telemetry: { execution_time_ms: Date.now() - t0 },
+          });
+        }
         const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
         const r = await vcCall(s, { cmd: "click", x: vx, y: vy, button: btn, double: !!a.double, ...(dur !== undefined ? { durationMs: dur } : {}) });
         if (!r.ok) return fail(`clique virtual falhou: ${r.error || "?"}`);
         return devOut({
-          summary: `clique VIRTUAL em (${vx},${vy}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — seu cursor real NÃO se moveu (${r.realBefore.x},${r.realBefore.y} → ${r.realAfter.x},${r.realAfter.y})`,
+          summary: `clique em (${vx},${vy}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — cursor real deslizou, clicou e voltou p/ (${r.realAfter.x},${r.realAfter.y})`,
           data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
           telemetry: { execution_time_ms: Date.now() - t0 },
         });

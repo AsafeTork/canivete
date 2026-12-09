@@ -78,7 +78,12 @@ Cursor virtual (`vcursor-*`, helper `scripts/desktop-cursor.py`, X11): seta lime
 ease cúbica como prévia. O **clique** usa o cursor real via XTest — glide suave até o
 alvo (hover/enter de verdade), botão, anel de pulso lime no ponto, e warp de volta
 exata à posição que o dono tinha deixado; a seta desenhada sozinha não tem essa
-significância (apps ignoram hover sintético). `vcursor-hide` recolhe a seta.
+significância (apps ignoram hover sintético). `vcursor-hover {x,y,dwellMs}` faz o
+mesmo glide e **estaciona** o cursor real no alvo (os elementos reagem: cor,
+underline, tooltip) antes de voltar; `vcursor-hide` recolhe a seta.
+Medição do ciclo ver→clica→ver→clica: **763ms** (ver ~87ms, clica ~294ms com glide
+220ms) depois que o `sessionInfo` passou a cachear a sondagem de binários — antes
+era 4,44s porque cada chamada sondava 7 binários via bash.
 Coordenadas são validadas contra a geometria do display. X11 usa
 `xdotool`/`wmctrl`/`scrot`; Wayland exige `ydotool`/`wtype`/`grim` — sem o binário a
 tool falha dizendo o que instalar, nunca finge o clique.
