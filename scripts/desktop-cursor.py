@@ -18,7 +18,7 @@ from Xlib.ext import shape, composite
 # seta SVG 34px, fill #c2ff3d, stroke #0b0b0b, glide cubic-bezier(.2,.8,.2,1).
 W, H = 40, 40  # janela maior que a seta (34) p/ o halo caber sem clipar em fragmentos
 TIP = (5, 3)  # ponta da seta dentro da janela (o clique mira aqui)
-ARROW = [(5, 3), (5, 25), (9, 19), (12, 27), (14, 26), (12, 18), (16, 18)]  # estreita (60% da largura), legível
+ARROW = [(5, 3), (5, 25), (12, 19), (16, 27), (20, 26), (16, 18), (23, 18)]  # path original do ubrowser (escala 34/26)
 IBEAM = [
     (12, 2),
     (22, 2),
@@ -112,7 +112,7 @@ def main():
         cpm = root.create_pixmap(W, H, screen.root_depth)
         gc_lime = cpm.create_gc(foreground=lime_px, background=black)
         cpm.fill_poly(gc_lime, 1, X.CoordModeOrigin, pts)
-        gc_out = cpm.create_gc(foreground=black, background=lime_px, line_width=(3 if sname == "arrow" else 2))
+        gc_out = cpm.create_gc(foreground=black, background=lime_px, line_width=2)
         cpm.poly_line(gc_out, X.CoordModeOrigin, pts + [pts[0]])
         shape_pms[sname] = (cpm, mpm)
     color_pm, mask_pm = shape_pms["arrow"]
