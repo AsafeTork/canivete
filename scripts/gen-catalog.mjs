@@ -31,6 +31,10 @@ function group(name) {
   if (/^cv_task_|^cv_todo/.test(name)) return "Orquestração";
   if (/^cv_elemreports_/.test(name)) return "Reports de elemento";
   if (name === "cv_audio_analyze") return "Mídia local";
+  if (name === "cv_agent_profile" || name === "cv_secrets") return "Agente autônomo";
+  if (name === "cv_services") return "Serviços externos";
+  if (name === "cv_desktop") return "PC inteiro";
+  if (name === "cv_reverse") return "Engenharia reversa";
   return "Meta";
 }
 

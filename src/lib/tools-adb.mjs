@@ -196,8 +196,8 @@ reg("cv_adb_extract", {
 
 // ---- cv_adb_act: controle (tap por texto!, text, key, swipe, open, pull/push, install...) ----
 reg("cv_adb_act", {
-  description: "AGE no Android: tap (por x/y OU text=\"rótulo\" — acha na tela e toca o centro, 1 call), text (digita, espaços viram %s), key (BACK/HOME/ENTER/DEL/VOLUP/…), swipe {x,y,x2,y2,ms}, open {pkg}, install/uninstall/clear {pkg}, pull/push {local, remote}, wake. Depois: cv_adb_extract p/ ver o efeito (delta). O toque do adb É o input de usuário real.",
-  inputSchema: { type: "object", properties: { serial: { type: "string" }, action: { type: "string", enum: ["tap", "text", "key", "swipe", "open", "install", "uninstall", "clear", "pull", "push", "wake"], description: "tap x/y ou text=\"rótulo\" · text {text} · key {key: BACK|HOME|ENTER|DEL|TAB|VOLUP|VOLDOWN|POWER} · swipe {x,y,x2,y2,ms} · open {pkg} · install {local} · uninstall/clear {pkg} · pull/push {local, remote} · wake" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, ms: { type: "number", description: "duração do swipe (padrão 300)" }, text: { type: "string", description: "tap: rótulo na tela (texto ou content-desc) · text: string a digitar" }, key: { type: "string" }, pkg: { type: "string" }, local: { type: "string" }, remote: { type: "string" } }, required: ["action"] },
+  description: "AGE no Android: tap (x/y ou text=rótulo), text, key, swipe/longpress/drag, open/intent (deeplink), shell arbitrário no device, logcat, ls/cat, getprop/settings, permissions/grant, enable/disable, install/uninstall/clear, pull/push, forward, clipset, wake. Depois: cv_adb_extract p/ ver o efeito. O toque do adb É o input de usuário real.",
+  inputSchema: { type: "object", properties: { serial: { type: "string" }, action: { type: "string", enum: ["tap", "text", "key", "swipe", "longpress", "drag", "keycombo", "open", "intent", "shell", "logcat", "ls", "cat", "getprop", "settings", "permissions", "grant", "enable", "disable", "install", "uninstall", "clear", "pull", "push", "forward", "forward-remove", "clipset", "wake"], description: "tap/text/key/swipe/longpress/drag/keycombo · open {pkg} · intent {command:\"am start -a ... -d url\"} · shell {command} · logcat {lines,filter} · ls/cat {remote} · getprop {name} · settings {mode:get|put|list,name,value} · permissions/grant/enable/disable {pkg[,permission]} · install {local} · pull/push {local,remote} · forward {local,remote} · clipset {text} · wake" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, ms: { type: "number", description: "duração do swipe/longpress (padrão 300/800)" }, text: { type: "string", description: "tap: rótulo · text/clipset: conteúdo" }, key: { type: "string" }, key2: { type: "string", description: "2ª tecla do keycombo" }, pkg: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, command: { type: "string", description: "shell no device ou comando am validado" }, name: { type: "string", description: "getprop/settings name" }, value: { type: "string", description: "valor do settings put" }, mode: { type: "string", description: "settings: get|put|list" }, permission: { type: "string", description: "permissão p/ grant (ex: android.permission.CAMERA)" }, lines: { type: "number", description: "linhas do logcat (default 300, máx 2000)" }, filter: { type: "string", description: "filtro substring do logcat (separar por |)" } }, required: ["action"] },
   run: async (a) => {
     const t0 = Date.now();
     const g = await ensureDevice(a.serial);
@@ -259,6 +259,100 @@ reg("cv_adb_act", {
       } else if (a.action === "wake") {
         await sh("input keyevent KEYCODE_WAKEUP");
         summary = "wake enviado (tela acordada)";
+      } else if (a.action === "longpress" || a.action === "drag") {
+        const dur = a.action === "drag" ? Math.max(Math.round(Number(a.ms) || 800), 400) : Math.max(Math.round(Number(a.ms) || 800), 400);
+        if (a.action === "longpress" && (a.x == null || a.y == null)) return devOut({ status: "error", summary: "longpress precisa {x,y[,ms]}", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        if (a.action === "drag" && [a.x, a.y, a.x2, a.y2].some((v) => v == null)) return devOut({ status: "error", summary: "drag precisa {x,y,x2,y2[,ms]}", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const r = a.action === "longpress"
+          ? await sh(`input swipe ${Math.round(a.x)} ${Math.round(a.y)} ${Math.round(a.x)} ${Math.round(a.y)} ${dur}`)
+          : await sh(`input draganddrop ${Math.round(a.x)} ${Math.round(a.y)} ${Math.round(a.x2)} ${Math.round(a.y2)} ${dur}`);
+        summary = `${a.action} enviado (${dur}ms) — ${r.code === 0 ? "OK" : r.se || "falhou"}`;
+      } else if (a.action === "keycombo") {
+        const KC = { ctrl_left: 113, ctrl_right: 114, alt_left: 57, shift_left: 59, meta_left: 313, a: 29, c: 31, v: 46, x: 52, z: 44, s: 47, tab: 61, enter: 66, esc: 111, del: 67 };
+        const k1 = KC[String(a.key || "").toLowerCase()], k2 = KC[String(a.key2 || "").toLowerCase()];
+        if (k1 == null || k2 == null) return devOut({ status: "error", summary: `keycombo precisa {key,key2} de: ${Object.keys(KC).join("|")}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const r = await sh(`input keycombination ${k1} ${k2}`);
+        summary = `keycombination ${a.key}+${a.key2} — ${r.code === 0 ? "enviado" : (r.se || "falhou (Android antigo não suporta keycombination)")}`;
+      } else if (a.action === "intent") {
+        const cmd = String(a.command || "").trim();
+        if (!/^am\s+(start|startservice|broadcast)\b/.test(cmd) || /[;&|$`<>\\'"]/.test(cmd))
+          return devOut({ status: "error", summary: "intent exige command \"am start|startservice|broadcast -a ACTION [-d URL] [-t MIME] [-n pkg/cls]\" sem aspas/metacaracteres de shell", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const r = await sh(cmd, 20000);
+        const err = (r.so || r.se || "").match(/Error:[^\n]*/i);
+        summary = err ? `intent falhou: ${err[0].slice(0, 160)}` : `intent enviado: ${cmd.slice(0, 120)}`;
+        data.intent = cmd.slice(0, 200);
+      } else if (a.action === "shell") {
+        const cmd = String(a.command || "").trim();
+        if (!cmd) return devOut({ status: "error", summary: "shell precisa {command} executado NO device", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const r = await sh(cmd.slice(0, 2000), 60000);
+        const out = String(r.so || r.se || "").slice(0, 20000);
+        summary = `shell no device (exit ${r.code}) — saída em data.output`;
+        data.output = out;
+        data.exitCode = r.code;
+      } else if (a.action === "logcat") {
+        const n = Math.min(Math.max(Number(a.lines) || 300, 10), 2000);
+        const r = await adbRun([...S, "logcat", "-d", "-t", String(n)], 30000);
+        let lines = String(r.so || "").split("\n");
+        if (a.filter) {
+          const needles = String(a.filter).split("|").map((s) => s.trim().toLowerCase()).filter(Boolean);
+          lines = lines.filter((l) => needles.some((nd) => l.toLowerCase().includes(nd)));
+        }
+        data.logcat = lines.slice(-300).join("\n").slice(0, 20000);
+        data.matched = lines.length;
+        summary = `logcat: últimas ${n} linhas${a.filter ? ` filtradas por "${String(a.filter).slice(0, 60)}"` : ""} — ${lines.length} match(es) (cauda em data.logcat)`;
+      } else if (a.action === "ls" || a.action === "cat") {
+        const remote = String(a.remote || "").replace(/['";$`\\]/g, "");
+        if (!remote) return devOut({ status: "error", summary: `${a.action} precisa {remote: caminho no device}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const cmd = a.action === "ls" ? `ls -la ${remote}` : `head -c 20000 ${remote}`;
+        const r = await sh(cmd, 30000);
+        if (r.code !== 0) return devOut({ status: "error", summary: `${a.action} ${remote} falhou: ${(r.se || r.so || "rc " + r.code).slice(0, 200)}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        data.output = String(r.so).slice(0, 20000);
+        summary = `${a.action} ${remote} — ${data.output.split("\n").length} linha(s)`;
+      } else if (a.action === "getprop") {
+        const name = String(a.name || "ro.build.version.release").replace(/[^A-Za-z0-9._-]/g, "");
+        const r = await sh(name === "all" ? "getprop" : `getprop ${name}`);
+        data.output = String(r.so).slice(0, 8000);
+        summary = `getprop ${name}: ${data.output.split("\n")[0] || "(vazio)"}`;
+      } else if (a.action === "settings") {
+        const mode = ["get", "put", "list"].includes(a.mode) ? a.mode : "get";
+        const name = String(a.name || "").replace(/[^A-Za-z0-9._-]/g, "");
+        if (!name && mode !== "list") return devOut({ status: "error", summary: "settings precisa {name} (mode get|put|list)", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        let cmd;
+        if (mode === "list") cmd = "settings list global";
+        else if (mode === "put") {
+          if (a.value === undefined || /[;&|$`'"]/.test(String(a.value))) return devOut({ status: "error", summary: "settings put precisa {value} sem metacaracteres", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+          cmd = `settings put global ${name} ${String(a.value).replace(/\s+/g, "_")}`;
+        } else cmd = `settings get global ${name}`;
+        const r = await sh(cmd, 20000);
+        data.output = String(r.so || r.se || "").slice(0, 8000);
+        summary = `settings ${mode} ${name}: ${(data.output.split("\n")[0] || "").slice(0, 160)}`;
+      } else if (a.action === "permissions" || a.action === "grant" || a.action === "enable" || a.action === "disable") {
+        const pkg = String(a.pkg || "").replace(/[^A-Za-z0-9._]/g, "");
+        if (!pkg) return devOut({ status: "error", summary: `${a.action} precisa {pkg}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        let r;
+        if (a.action === "permissions") {
+          r = await sh(`dumpsys package ${pkg} | grep -A2 -i permission`, 30000);
+          data.output = String(r.so || r.se || "").slice(0, 12000);
+          summary = `permissões de ${pkg} (dumpsys) — cauda em data.output`;
+        } else if (a.action === "grant") {
+          const perm = String(a.permission || "").replace(/[^A-Za-z0-9._]/g, "");
+          if (!perm) return devOut({ status: "error", summary: "grant precisa {pkg,permission} (ex: android.permission.CAMERA)", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+          r = await sh(`pm grant ${pkg} ${perm}`);
+          summary = r.code === 0 ? `grant ${perm} p/ ${pkg} OK` : `grant falhou: ${(r.se || r.so || "").slice(0, 160)}`;
+        } else {
+          r = await sh(`pm ${a.action === "enable" ? "enable" : "disable-user"} ${pkg}`);
+          summary = `${a.action} ${pkg} — ${r.code === 0 ? String(r.so).split("\n")[0] : (r.se || "falhou")}`;
+        }
+      } else if (a.action === "forward" || a.action === "forward-remove") {
+        const lp = Math.round(Number(a.local) || 0), rp = Math.round(Number(a.remote) || 0);
+        if (!lp || !rp) return devOut({ status: "error", summary: `${a.action} precisa {local,remote} como portas (ex: local 8080 remote 8080)`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const r = a.action === "forward" ? await adbRun([...S, "forward", `tcp:${lp}`, `tcp:${rp}`], 15000) : await adbRun([...S, "forward", "--remove", `tcp:${lp}`], 15000);
+        summary = `${a.action} tcp:${lp}→tcp:${rp} — ${r.code === 0 ? "OK" : (r.se || r.so || "falhou")}`;
+      } else if (a.action === "clipset") {
+        if (!a.text) return devOut({ status: "error", summary: "clipset precisa {text}", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const safe = String(a.text).replace(/['";$`\\]/g, "").slice(0, 500);
+        const r = await sh(`cmd clipboard set -l canivete ${safe}`);
+        summary = r.code === 0 ? `clipboard do device atualizado (${safe.length} chars, valor não ecoado)` : `clipset falhou (Android pode negar sem app em foco): ${(r.se || r.so || "").slice(0, 160)}`;
       } else return devOut({ status: "error", summary: `action "${a.action}" desconhecida`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
     } finally {
       try { await adbRun([...S, "shell", "rm -f /sdcard/.cv-ui.xml"], 5000); } catch {}
@@ -270,8 +364,8 @@ reg("cv_adb_act", {
 // ---- cv_adb_screen: screenshot → PNG no disco (agente lê a imagem e VÊ a tela) ----
 reg("cv_adb_screen", {
   description: "Screenshot do Android → PNG no disco (leia o arquivo p/ VER a tela; o extract dá a estrutura, a imagem dá o visual). Ex: {} · {serial}. Destrutivo não — cria arquivo só nosso em /sdcard e remove em seguida.",
-  inputSchema: { type: "object", properties: { serial: { type: "string" } }, required: [] },
-  run: async ({ serial }) => {
+  inputSchema: { type: "object", properties: { serial: { type: "string" }, scale: { type: "number", description: "escala 0.1-1 do PNG final via ffmpeg (default 1 = original)" } }, required: [] },
+  run: async ({ serial, scale }) => {
     const t0 = Date.now();
     const g = await ensureDevice(serial);
     if (!g.ok) return devOut({ status: "error", summary: g.summary, data: g.data || {}, telemetry: { execution_time_ms: Date.now() - t0 } });
@@ -283,7 +377,14 @@ reg("cv_adb_screen", {
     const pull = await adbRun([...S, "pull", rem, f], 30000);
     try { await adbRun([...S, "shell", `rm -f ${rem}`], 5000); } catch {}
     if (pull.code !== 0) return devOut({ status: "error", summary: `pull falhou: ${pull.se || pull.so || "timeout"} — tente de novo (WiFi lento?)`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
-    const bytes = (await import("node:fs")).statSync(f).size;
-    return devOut({ summary: `screenshot ${bytes}B → ${f} — leia o arquivo p/ ver a tela`, data: { file: f, bytes, serial: g.dev.serial }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_adb_extract", reason: "Estrutura dos elementos da tela" }] });
+    let finalFile = f;
+    const sc = Number(scale);
+    if (Number.isFinite(sc) && sc > 0 && sc < 1) {
+      const scaled = f.replace(/\.png$/, "-scaled.png");
+      const fr = await exec("ffmpeg", ["-hide_banner", "-loglevel", "error", "-i", f, "-vf", `scale=iw*${sc.toFixed(2)}:-1`, "-y", scaled], { timeout: 30000 });
+      if (fr.code === 0) finalFile = scaled;
+    }
+    const bytes = (await import("node:fs")).statSync(finalFile).size;
+    return devOut({ summary: `screenshot ${bytes}B → ${finalFile}${finalFile !== f ? ` (escala ${sc})` : ""} — leia o arquivo p/ ver a tela`, data: { file: finalFile, bytes, serial: g.dev.serial, ...(finalFile !== f ? { original: f } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_adb_extract", reason: "Estrutura dos elementos da tela" }] });
   },
 });

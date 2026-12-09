@@ -12,7 +12,7 @@ import { mkdir, writeFile, unlink, stat, rename } from "node:fs/promises";
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { userInfo } from "node:os";
-import { reg, out, trimOut, fpath, exec, walkFiles, humanSize, escapeRe, CWD, SKIP_DIRS, atomicWriteFile, SLEEP_RE } from "./ctx.mjs";
+import { reg, out, trimOut, fpath, exec, walkFiles, humanSize, escapeRe, CWD, SKIP_DIRS, atomicWriteFile, SLEEP_RE, isProtectedConfigPath } from "./ctx.mjs";
 import { extractFileSymbols as extractSymbols } from "../core/symbols.mjs";
 
 function globToRegex(pattern) {
@@ -352,6 +352,7 @@ reg("cv_write", {
   },
   run: async ({ filePath, content, mkdirs, append, backup, dryRun, owner }) => {
     const p = fpath(filePath);
+    if (isProtectedConfigPath(p)) return out(fail("cv_write", `caminho protegido (perfil/vault/serviços do agente): ${p}`, "use cv_agent_profile/cv_secrets/cv_services — escrita genérica aqui é negada (anti-auto-amplificação)"), true);
     const bytes = Buffer.byteLength(content);
     if (dryRun) return out(`dryRun ${append ? "append" : "write"} ${p} (${bytes} bytes) preview: ${content.slice(0, 500)}${content.length > 500 ? `...[+${content.length - 500} chars]` : ""}`);
     try {
@@ -389,6 +390,7 @@ reg("cv_edit", {
   },
   run: async ({ filePath, oldString, newString, replaceAll, dryRun, regex, backup }) => {
     const p = fpath(filePath);
+    if (isProtectedConfigPath(p)) return out(fail("cv_edit", `caminho protegido (perfil/vault/serviços do agente): ${p}`, "use cv_agent_profile/cv_secrets/cv_services — edição genérica aqui é negada (anti-auto-amplificação)"), true);
     let text;
     try {
       text = readFileSync(p, "utf8");

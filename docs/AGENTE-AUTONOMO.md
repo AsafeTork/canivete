@@ -1,0 +1,101 @@
+# Agente autônomo, vault, serviços externos, desktop, ADB e reversa
+
+Desenho implantado nesta máquina. Fonte única do comportamento: o perfil persistente
+(`~/.config/canivete/agent-profile.json`, gerido por `cv_agent_profile`), injetado no
+`instructions` do servidor MCP (toda CLI/agente lê no boot), no `orchestrationNote` das
+tasks e no fim de cada resposta `cv_skill`.
+
+## Autonomia (nível 1, padrão)
+
+- `cv_agent_profile {action:"get"}` — lê nível, pontos de pergunta e notas.
+- `cv_agent_profile {action:"set", autonomyLevel:1, notes:"..."}` — grava; vale já na
+  próxima sessão/task, sem restart. Níveis: `0` conservador, `1` autônomo exceto
+  irreversível (padrão do dono), `2` total/manual (nunca pergunta).
+- No nível 1 o agente **não pede permissão rotineiramente**: executa, verifica por
+  execução e entrega. Ele só para e pergunta ao dono em: pagamento/compra; apagar
+  irreversivelmente fora de workspace/testenv; revelar/exportar credencial fora do
+  vault; criar conta ou concluir login com senha/2FA/captcha; enviar/publicar
+  externamente; destrutivo em serviço externo; desligar trava de segurança.
+- Anti-auto-amplificação: `agent-profile.json`, `secrets.json` e `services.json` só
+  mudam pelas tools próprias. `cv_file_write`/`cv_edit`/shell (`exec`) negam esses
+  caminhos — prompt injetado não reescreve as próprias regras.
+
+## Vault de tokens (`cv_secrets`) — legível por todos os agentes locais
+
+Regra do dono, documentada aqui: **todos os agentes locais podem ler e usar os tokens
+do vault** (`~/.config/canivete/secrets.json`, mode `0600`, dono = usuário do daemon).
+
+- `list` — nomes, serviço, escopo, origem, tamanho e últimos 4. **Nunca o valor.**
+- `set` — guarda token recém-lido/criado, com proveniência (`service`, `scope`, `source`).
+- `use` — devolve o valor **só à chamada atual** que precisa dele; resumo continua
+  mascarado. Não colar em commit, issue, log de painel ou resposta final.
+- `delete` — revoga localmente (revogar no provedor é ponto irreversível: nível 1 pergunta).
+
+Fluxo completo de um token novo (sem passo faltando):
+
+1. O serviço já está logado no Chrome do dono (`cv_owner_inspect`) ou o dono faz o
+   login/2FA/captcha por handoff — senha nunca é digitada pelo agente.
+2. O agente abre a tela de tokens/API do serviço e **lê o token exibido**
+   (`cv_owner_act` overview/read/evaluate, ou `cv_desktop` se for app nativo).
+3. Guarda com `cv_secrets set {name, service, value, scope, source}` — origem e escopo
+   ficam registrados; o valor não aparece em resumo.
+4. Outros agentes reusam via `cv_secrets use` ou por referência `vault:<nome>` num
+   serviço registrado (`cv_services`), sem o plaintext circular pelo histórico deles.
+5. Se o token apodrecer, `use`/`probe` falham claro: volta ao passo 2 (nunca inventar).
+
+## Serviços externos (`cv_services`)
+
+Fluxo: **descobrir → registrar → sondar → chamar → auditar**.
+
+- `list` funde seed do código + MCPs descobertos nas configs das CLIs
+  (`~/.config/opencode/opencode.json`, `~/.codex/config.toml`, `~/.claude.json` —
+  nome/comando/args, nunca env) + registro editável (`services.json`).
+- `probe` testa em paralelo: binário existe; `gh auth status` sem ecoar token;
+  `docker ps`; `tailscale status`; `adb devices`; HTTP `/health`; refs `env:`/`vault:`
+  presentes/ausentes (só presença, nunca valor).
+- `add`/`remove` mexem só no registro editável. `call` fala MCP stdio com um serviço
+  registrado (initialize → tools/call, timeout, kill) e audita em
+  `services-audit.jsonl` **sem valores** (só serviço/tool/chaves de args/ms).
+
+Já configurado nesta máquina (descoberto, revalidado por `probe`): MCPs
+Canivete/Sentry/Cloudflare/terabox/colab-cli/forma/browse/kaggle; Codex com
+`canivete`+`colab-cli`; `gh` (AsafeTork válida; contatork01-web inválida);
+Codespaces multi-conta; container Docker `freellmapi`; Tailscale; envs presentes
+somente por nome: `SUPABASE_ACCESS_TOKEN`, `RENDER_API_KEY`, `E2B_API_KEY`,
+`BROWSERAPI_KEY` (migrar p/ vault quando forem usados).
+
+## PC inteiro (`cv_desktop`) — universal por detecção
+
+Detecta a sessão: `WAYLAND_DISPLAY` → Wayland; senão prova X11 (`xdotool`/`wmctrl`
+como o maestro do Chrome logado). Ações: `status`, `windows`, `activate`,
+`screenshot`, `click`, `move`, `drag`, `scroll`, `type`, `key`, `pointer`, `wait`.
+Coordenadas são validadas contra a geometria do display. X11 usa
+`xdotool`/`wmctrl`/`scrot`; Wayland exige `ydotool`/`wtype`/`grim` — sem o binário a
+tool falha dizendo o que instalar, nunca finge o clique.
+
+## Android profundo (`cv_android_act`, sem tool nova)
+
+Além de tap/text/key/swipe/open/install/pull/push/wake: `longpress`, `drag`,
+`keycombo`, `intent` (deeplink `am start` validado), `shell` arbitrário no device,
+`logcat {lines,filter}`, `ls`/`cat`, `getprop`, `settings get|put|list`,
+`permissions`/`grant`, `enable`/`disable`, `forward`/`forward-remove`, `clipset`.
+Screenshot ganha `scale` (ffmpeg) p/ caber no contexto. Sem device, o erro continua
+acionável com os passos de pareamento.
+
+## Engenharia reversa (`cv_reverse`)
+
+Local, binutils: `analyze` (tipo, sha256, ELF, símbolos dinâmicos, `ldd`),
+`strings` (minLen + filtro), `symbols` (nm demangled), `disasm` (objdump capado,
+`--start-address`), `hex` (od), `apk` (entradas + strings de manifesto/dex via
+python/zipfile), `trace` (`strace -f -c`, exige `execute:true`, timeout com kill).
+
+Não instalados hoje (reportados em `optionalTools`, nunca fingidos): `radare2`/`r2`,
+`ghidra`, `jadx`, `apktool`, `aapt2`, `frida`, `rz-bin`, `cutter`. Instalar é a
+próxima fatia; até lá binutils cobre ELF/APK básico.
+
+## Performance
+
+- Catálogo: descrições curtas (platô de 220 chars no `tools/list`) e schemas sem
+  prosa por campo — as 5 tools novas custam ~2,6 KB de schema no total.
+- `probe` roda em paralelo; saídas sempre capadas; perfil/vault/listagens mascaradas.
+- O `instructions` do boot tem teto de 6000 chars e o loader usa cache por mtime.

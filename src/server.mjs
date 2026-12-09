@@ -3,7 +3,7 @@
 // Modo remoto (sem restart do host p/ trocar código): node src/server.mjs --http 19423
 import { createInterface } from "node:readline";
 import { join } from "node:path";
-import { TOOLS, reg, out, sendToHost, CTX, CTX_BUDGET, visibleTools, toolCount } from "./lib/ctx.mjs";
+import { TOOLS, reg, out, sendToHost, CTX, CTX_BUDGET, visibleTools, toolCount, agentCharter } from "./lib/ctx.mjs";
 import { TOOL_GROUPS, groupOf as groupOfCore, firstSentence as firstSentenceCore } from "./core/taxonomy.mjs";
 import { installToolConsolidation } from "./core/tool-consolidation.mjs";
 import { buildToolsList, dispatchStdio, MCP_AGENT_SESSION_ID } from "./core/rpc.mjs";
@@ -20,6 +20,10 @@ import "./lib/tools-codespace.mjs";
 import "./lib/tools-owner.mjs";
 import "./lib/tools-media.mjs";
 import "./lib/tools-adb.mjs";
+import "./lib/tools-agent.mjs";
+import "./lib/tools-services.mjs";
+import "./lib/tools-desktop.mjs";
+import "./lib/tools-reverse.mjs";
 import "./lib/feedback.mjs";
 import "./lib/elemreports.mjs";
 
@@ -288,6 +292,6 @@ rl.on("line", async (raw) => {
   }
   if (proxyMode) return proxyMcp(msg);
   // Dispatch compartilhado (ver core/rpc.mjs) — mesma semântica do modo remoto.
-  const resp = await dispatchStdio(msg, TOOLS, sendToHost, MCP_AGENT_SESSION_ID);
+  const resp = await dispatchStdio(msg, TOOLS, sendToHost, MCP_AGENT_SESSION_ID, agentCharter());
   if (resp) sendToHost(resp);
 });

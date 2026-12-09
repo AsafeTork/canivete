@@ -5,6 +5,7 @@ import { mkdir, writeFile, unlink, stat, rename, open, chmod } from "node:fs/pro
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { homedir, tmpdir } from "node:os";
+import { DEFAULT_PROFILE, normalizeProfile, charterText } from "../core/agent-profile.mjs";
 
 const HOME = homedir();
 function envStr(name, def) {
@@ -23,6 +24,9 @@ function envBool(name, def) {
 }
 const KNOWN_CANIVETE_ENVS = new Set([
   "CANIVETE_CWD",
+  "CANIVETE_CONFIG_DIR",
+  "CANIVETE_NO_AUTOUPDATE",
+  "CANIVETE_AUTOUPDATE_MS",
   "CANIVETE_CTX_BUDGET",
   "CANIVETE_WALK_CAP",
   "CANIVETE_WALK_DEPTH",
@@ -104,6 +108,37 @@ const UA = "Mozilla/5.0 (X11; Linux x86_64) Canivete/1.0";
 // entradas dos tools + rede no funil exec()).
 export const SLEEP_RE = /\bsleep\b/i;
 export const SLEEP_BLOCK = "sleep PROIBIDO (regra do dono, global) — NÃO ESPERA, MONITORE: dispare a ação e confirme com polling curto de status/log (ex: cv_manage_background_process read_logs, tail do log via exec curta; tarefa longa: nohup cmd > log 2>&1 & e leia o log em chamada nova). Para BUSCAR a palavra \"sleep\" em código, use cv_grep (não bash).";
+
+// Perfil autônomo persistente do dono (fonte única — ver core/agent-profile.mjs):
+// ~/.config/canivete/agent-profile.json, lido por chamada (mtime cache) para valer já
+// na próxima sessão/task sem restart. Ausente/inválido cai no DEFAULT (nível 1).
+export function caniveteConfigDir() { return envStr("CANIVETE_CONFIG_DIR", join(HOME, ".config/canivete")); }
+export function agentProfilePath() { return join(caniveteConfigDir(), "agent-profile.json"); }
+export function secretsPath() { return join(caniveteConfigDir(), "secrets.json"); }
+export function servicesPath() { return join(caniveteConfigDir(), "services.json"); }
+let _profileCache = { mtime: -1, value: null };
+export function loadAgentProfile() {
+  try {
+    const p = agentProfilePath();
+    const mtime = statSync(p).mtimeMs;
+    if (_profileCache.value && _profileCache.mtime === mtime) return _profileCache.value;
+    const raw = readFileSync(p, "utf8");
+    if (raw.length > 20000) throw new Error("perfil grande demais");
+    const value = normalizeProfile(JSON.parse(raw));
+    _profileCache = { mtime, value };
+    return value;
+  } catch { return _profileCache.value && _profileCache.mtime >= 0 ? _profileCache.value : normalizeProfile(DEFAULT_PROFILE); }
+}
+export function agentCharter() { return charterText(loadAgentProfile()); }
+// Anti-auto-amplificação: perfil/vault/registro só mudam pelas tools próprias
+// (cv_agent_profile/cv_secrets/cv_services), nunca por escrita genérica de arquivo.
+export function isProtectedConfigPath(p) {
+  try {
+    const abs = String(p || "").startsWith("/") ? String(p) : join(CWD, String(p || ""));
+    const targets = [agentProfilePath(), secretsPath(), servicesPath()];
+    return targets.some((t) => abs === t);
+  } catch { return false; }
+}
 
 const TOOLS = new Map();
 
@@ -223,6 +258,9 @@ async function exec(cmd, args, { timeout = 120000, cwd = CWD, env = {} } = {}) {
   const atext = String(cmd) + " " + (args || []).map(String).join(" ");
   if (SLEEP_RE.test(atext))
     return { code: -2, so: "", se: SLEEP_BLOCK, killed: false, error: "sleep-denied" };
+  // perfil/vault/serviços só via tools próprias — shell não escreve neles (anti-auto-amplificação).
+  if ([agentProfilePath(), secretsPath(), servicesPath()].some((p) => atext.includes(p)))
+    return { code: -2, so: "", se: "caminho protegido (perfil/vault/serviços): use cv_agent_profile/cv_secrets/cv_services", killed: false, error: "protected-config-denied" };
   return new Promise((resolveP) => {
     const child = spawn(cmd, args, {
       cwd,

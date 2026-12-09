@@ -11,6 +11,10 @@ export const TOOL_GROUPS = [
   { title: "Meta", hint: "Ajuda, contexto, skills e feedback", names: ["cv_help", "cv_ctx_status", "cv_skill", "cv_report"] },
   { title: "Reports de elemento", hint: "Listar e resolver marcações feitas na página", names: ["cv_elemreports_list", "cv_elemreports_resolve"] },
   { title: "Mídia local", hint: "Análise de áudio local via ffprobe/ffmpeg", names: ["cv_audio_analyze"] },
+  { title: "Agente autônomo", hint: "Perfil persistente do dono e vault de segredos legível por todos os agentes locais", names: ["cv_agent_profile", "cv_secrets"] },
+  { title: "Serviços externos", hint: "Registrar, sondar e chamar serviços/MCPs externos com auditoria", names: ["cv_services"] },
+  { title: "PC inteiro", hint: "Controlar mouse, teclado, janelas e screenshot do sistema operacional", names: ["cv_desktop"] },
+  { title: "Engenharia reversa", hint: "Analisar binários/APK localmente (strings, símbolos, disasm, trace)", names: ["cv_reverse"] },
 ];
 
 export function orchestrationTitle(has, hasTask) {

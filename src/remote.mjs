@@ -7,7 +7,7 @@
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";
-import { TOOLS, toolCount } from "./lib/ctx.mjs";
+import { TOOLS, toolCount, agentCharter } from "./lib/ctx.mjs";
 import { dispatchHttpItem } from "./core/rpc.mjs";
 import { toolsHashOf } from "./core/tool-version.mjs";
 import { autoUpdateStatus } from "./lib/autoupdate.mjs";
@@ -79,7 +79,7 @@ export async function serveHttp(port, token) {
       // Dispatch compartilhado (ver core/rpc.mjs) — mesma semântica do stdio,
       // formato remoto (ordem de registro, descrição em 120 chars, sem annotations).
       for (const m of batch) {
-        const r = await dispatchHttpItem(m, TOOLS, agentSessionId);
+        const r = await dispatchHttpItem(m, TOOLS, agentSessionId, agentCharter());
         if (r) out.push(r);
       }
       // Notifica só proxies stdio. Opencode usa HTTP direto e não aceita resposta

@@ -3,6 +3,9 @@
 import { snapDedupLinks, ubOverviewSlim, snapFold, snapFoldKey } from "../src/core/snapshot.mjs";
 import { toolsHashOf } from "../src/core/tool-version.mjs";
 import { isMonNoise } from "../src/core/mon-noise.mjs";
+import { normalizeProfile, charterText, DEFAULT_PROFILE } from "../src/core/agent-profile.mjs";
+import { normalizeSecret, secretPublic, upsertSecret, findSecret, removeSecret } from "../src/core/vault.mjs";
+import { normalizeService, mergeServices } from "../src/core/services.mjs";
 
 let fail = 0;
 const t = (label, cond, extra = "") => {
@@ -90,6 +93,34 @@ const t = (label, cond, extra = "") => {
   t("erro real não é ruído",
     !isMonNoise({ kind: "js-error", text: "TypeError: Cannot read properties of null" }) &&
     !isMonNoise({ kind: "net", status: 500, url: "/api/checkout", text: "internal" }));
+}
+
+// 7) perfil autônomo: default nível 1, charter injeta pontos irreversíveis, clamps.
+{
+  const p = normalizeProfile({});
+  const p2 = normalizeProfile({ autonomyLevel: 9, askBefore: ["  pagar  "], notes: "nota do dono" });
+  const charter = charterText(p);
+  t("perfil default nível 1 + charter completo",
+    p.autonomyLevel === 1 && p.askBefore.length >= 5 && charter.includes("AGENTE AUTÔNOMO") && charter.includes("cv_secrets") && charter.includes("pagamento"));
+  t("perfil clampa nível e limpa listas", p2.autonomyLevel === 2 && p2.askBefore[0] === "pagar" && DEFAULT_PROFILE.autonomyLevel === 1);
+}
+// 8) vault: normaliza, mascara na listagem pública, upsert/find/remove.
+{
+  const { entry, error } = normalizeSecret({ name: "GitHub.PAT", value: "tok-abcdefgh1234", service: "GitHub", scope: "repo", source: "página" });
+  const pub = entry ? secretPublic(entry) : {};
+  let list = entry ? upsertSecret([], entry) : [];
+  const found = findSecret(list, "github.pat");
+  const removed = removeSecret(list, "github.pat");
+  t("vault normaliza/mascara/usa/remove",
+    !error && entry.name === "github.pat" && pub.last4 === "1234" && pub.len === 16 && !("value" in pub) && found && found.value.startsWith("tok-") && removed.list && removed.list.length === 0);
+  t("vault rejeita nome/vazio", !!normalizeSecret({ name: "x", value: "v" }).error && !!normalizeSecret({ name: "ok.name", value: "" }).error);
+}
+// 9) serviços: normaliza refs seguras, merge runtime vence seed.
+{
+  const { service, error } = normalizeService({ name: "My.API", type: "mcp", command: "/bin/true", envRefs: ["vault:my.token", "env:FOO", "bad-ref", "env:BAR"] });
+  const merged = mergeServices([{ name: "x", type: "cli" }], [{ ...service, notes: "runtime" }]);
+  t("serviço normaliza refs e merge runtime>seed",
+    !error && service.name === "my.api" && service.envRefs.length === 3 && merged.length === 2 && merged.find((s) => s.name === "my.api").notes === "runtime");
 }
 
 if (fail) {

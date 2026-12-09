@@ -1,0 +1,197 @@
+// canivete — controle do PC INTEIRO (desktop do dono), universal por detecção:
+// X11 via xdotool/wmctrl/scrot; Wayland via ydotool/wtype/grim quando presente.
+// Se o backend da sessão não tiver binário, a tool falha claro com o que instalar —
+// nunca finge que clicou. Coordenadas validadas contra a geometria do display.
+import { spawnSync } from "node:child_process";
+import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir, homedir } from "node:os";
+import { reg, devOut, exec } from "./ctx.mjs";
+
+const KEY_RE = /^[A-Za-z0-9_+\-. ]{1,60}$/;
+
+function procCmd(pid) {
+  try { return readFileSync(`/proc/${pid}/cmdline`, "utf8").replace(/\0/g, " ").trim(); } catch { return ""; }
+}
+
+function resolveX11() {
+  const cands = [];
+  if (process.env.DISPLAY) cands.push({ display: process.env.DISPLAY, auth: process.env.XAUTHORITY || "" });
+  if (process.env.CANIVETE_UB_DISPLAY) cands.push({ display: process.env.CANIVETE_UB_DISPLAY, auth: process.env.CANIVETE_UB_XAUTH || "" });
+  try {
+    const xs = [];
+    for (const d of readdirSync("/proc")) {
+      if (!/^\d+$/.test(d)) continue;
+      const m = procCmd(d).match(/(?:^|\/)(?:Xorg|Xvnc|Xvfb)\s+:(\d+)/);
+      if (m) xs.push({ display: `:${m[1]}`, console: /-seat\s|vt\d+/.test(procCmd(d)) });
+    }
+    xs.sort((a, b) => (b.console ? 1 : 0) - (a.console ? 1 : 0));
+    for (const x of xs) for (const auth of [process.env.XAUTHORITY || "", `/var/run/lightdm/root/${x.display}`, join(homedir(), ".Xauthority")]) {
+      if (!cands.some((c) => c.display === x.display && c.auth === auth)) cands.push({ display: x.display, auth });
+    }
+  } catch {}
+  cands.push({ display: ":0", auth: join(homedir(), ".Xauthority") });
+  for (const c of cands) {
+    try {
+      if (spawnSync("wmctrl", ["-l"], { env: { ...process.env, DISPLAY: c.display, ...(c.auth ? { XAUTHORITY: c.auth } : {}) }, timeout: 3000 }).status === 0) return c;
+    } catch {}
+  }
+  return cands[0] || { display: ":0", auth: "" };
+}
+
+function sessionInfo() {
+  const caps = {};
+  for (const b of ["xdotool", "wmctrl", "scrot", "xclip", "ydotool", "wtype", "grim"]) {
+    try { caps[b] = spawnSync("bash", ["-lc", `command -v ${b}`], { encoding: "utf8", timeout: 3000 }).status === 0; } catch { caps[b] = false; }
+  }
+  if (process.env.WAYLAND_DISPLAY) return { session: "wayland", display: process.env.WAYLAND_DISPLAY, auth: "", caps };
+  const x = resolveX11();
+  return { session: caps.xdotool || caps.wmctrl ? "x11" : "unknown", display: x.display, auth: x.auth, caps };
+}
+
+const xenv = (s) => ({ DISPLAY: s.display, ...(s.auth ? { XAUTHORITY: s.auth } : {}) });
+
+async function geometry(s) {
+  if (s.session !== "x11") return null;
+  const r = await exec("xdotool", ["getdisplaygeometry"], { timeout: 8000, env: xenv(s) });
+  if (r.code !== 0) return null;
+  const [w, h] = (r.so || "").trim().split(/\s+/).map(Number);
+  return Number.isFinite(w) && Number.isFinite(h) ? { width: w, height: h } : null;
+}
+
+function inBounds(geo, x, y) {
+  return !geo || (Number.isFinite(x) && Number.isFinite(y) && x >= 0 && y >= 0 && x < geo.width && y < geo.height);
+}
+
+async function activeWindow(s) {
+  if (s.session !== "x11") return null;
+  const r = await exec("xdotool", ["getactivewindow", "getwindowname"], { timeout: 8000, env: xenv(s) });
+  return r.code === 0 ? (r.so || "").trim().slice(0, 120) : null;
+}
+
+async function listWindows(s) {
+  if (s.session === "x11") {
+    const r = await exec("wmctrl", ["-lG"], { timeout: 8000, env: xenv(s) });
+    if (r.code === 0) {
+      return (r.so || "").trim().split("\n").filter(Boolean).map((ln) => {
+        const m = ln.match(/^(0x[0-9a-fA-F]+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/);
+        return m ? { id: m[1], desktop: Number(m[2]), x: Number(m[3]), y: Number(m[4]), w: Number(m[5]), h: Number(m[6]), host: m[7], title: m[8].slice(0, 160) } : { raw: ln.slice(0, 160) };
+      });
+    }
+  }
+  return [];
+}
+
+reg("cv_desktop", {
+  description: "Controla o PC inteiro do dono (X11/Wayland universal): status|windows|activate|screenshot|click|move|drag|scroll|type|key|pointer|wait. Clique valida coordenadas no display; screenshot salva PNG local. Ex: {action:\"click\",x:400,y:300} {action:\"type\",text:\"olá\"} {action:\"key\",key:\"ctrl+s\"}.",
+  inputSchema: {
+    type: "object",
+    properties: {
+      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait"], default: "status" },
+      x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" },
+      button: { type: "number", description: "1 esquerdo|2 meio|3 direito (click)" },
+      double: { type: "boolean", description: "clique duplo (click)" },
+      dy: { type: "number", description: "linhas de scroll (scroll; sinal = direção)" },
+      text: { type: "string", description: "texto p/ type" },
+      key: { type: "string", description: "tecla ou atalho xdotool (ex: Return, ctrl+s, alt+Tab)" },
+      window: { type: "string", description: "trecho do título p/ activate" },
+      out: { type: "string", description: "arquivo do screenshot (default /tmp/canivete-desktop-<ts>.png)" },
+      ms: { type: "number", description: "espera do wait (máx 10000)" },
+    },
+    required: [],
+  },
+  run: async (a = {}) => {
+    const t0 = Date.now();
+    const action = a.action || "status";
+    const s = sessionInfo();
+    const fail = (summary, data = {}) => devOut({ status: "error", summary, data: { action, session: s.session, ...data }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    try {
+      if (action === "status") {
+        const [geo, active, wins] = await Promise.all([geometry(s), activeWindow(s), listWindows(s)]);
+        return devOut({
+          summary: `desktop ${s.session} (${s.display})${geo ? ` ${geo.width}x${geo.height}` : ""} — ${wins.length} janela(s)${active ? `, ativa: ${active}` : ""}`,
+          data: { action, session: s.session, display: s.display, geometry: geo, activeWindow: active, windows: wins.length, capabilities: s.caps },
+          telemetry: { execution_time_ms: Date.now() - t0 },
+        });
+      }
+      if (action === "windows") {
+        const wins = await listWindows(s);
+        return devOut({ summary: `${wins.length} janela(s) no desktop ${s.session}`, data: { action, session: s.session, windows: wins }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      if (action === "pointer") {
+        if (s.session !== "x11" || !s.caps.xdotool) return fail(`pointer exige X11+xdotool (sessão ${s.session})`, { capabilities: s.caps });
+        const r = await exec("xdotool", ["getmouselocation", "--shell"], { timeout: 8000, env: xenv(s) });
+        if (r.code !== 0) return fail(`getmouselocation falhou: ${(r.se || "").trim().slice(0, 160)}`);
+        const get = (k) => { const m = (r.so || "").match(new RegExp(`${k}=(\\d+)`)); return m ? Number(m[1]) : null; };
+        return devOut({ summary: `cursor em (${get("X")},${get("Y")})`, data: { action, x: get("X"), y: get("Y") }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      if (action === "wait") {
+        const ms = Math.min(Math.max(Number(a.ms) || 500, 0), 10000);
+        await new Promise((r) => setTimeout(r, ms));
+        return devOut({ summary: `esperou ${ms}ms`, data: { action, waitedMs: ms }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      if (action === "screenshot") {
+        const out = a.out ? String(a.out) : join(tmpdir(), `canivete-desktop-${Date.now().toString(36)}.png`);
+        let r;
+        if (s.session === "x11" && s.caps.scrot) r = await exec("scrot", [out], { timeout: 20000, env: xenv(s) });
+        else if (s.session === "wayland" && s.caps.grim) r = await exec("grim", [out], { timeout: 20000 });
+        else return fail(`screenshot indisponível nesta sessão (${s.session}) — instale scrot (X11) ou grim (Wayland)`, { capabilities: s.caps });
+        if (r.code !== 0 || !existsSync(out)) return fail(`screenshot falhou: ${(r.se || r.error || "sem arquivo").trim().slice(0, 200)}`);
+        return devOut({ summary: `screenshot do desktop (${s.session}) salvo`, data: { action, file: out }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      if (action === "activate") {
+        if (!a.window) return fail("activate exige window (trecho do título)");
+        if (s.session !== "x11") return fail(`activate exige X11/wmctrl (sessão ${s.session})`);
+        const r = await exec("wmctrl", ["-a", String(a.window)], { timeout: 8000, env: xenv(s) });
+        if (r.code !== 0) return fail(`janela "${a.window}" não ativada (sem match ou wmctrl falhou)`);
+        const active = await activeWindow(s);
+        return devOut({ summary: `janela ativada: ${active || a.window}`, data: { action, activeWindow: active }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      // --- ações que movem mouse/teclado ---
+      const geo = await geometry(s);
+      const coords = [a.x, a.y].map((v) => (v === undefined ? null : Math.round(Number(v))));
+      if (["click", "move", "scroll"].includes(action) && (coords[0] == null || coords[1] == null || Number.isNaN(coords[0]) || Number.isNaN(coords[1])))
+        return fail(`${action} exige x e y`);
+      if (["click", "move", "scroll"].includes(action) && !inBounds(geo, coords[0], coords[1]))
+        return fail(`coordenada (${coords[0]},${coords[1]}) fora do display ${geo ? `${geo.width}x${geo.height}` : "?"}`, { geometry: geo });
+      if (s.session === "x11" && s.caps.xdotool) {
+        const env = xenv(s);
+        let r;
+        if (action === "move") r = await exec("xdotool", ["mousemove", String(coords[0]), String(coords[1])], { timeout: 8000, env });
+        else if (action === "click") {
+          const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
+          const args = a.double ? ["mousemove", String(coords[0]), String(coords[1]), "click", "--repeat", "2", String(btn)] : ["mousemove", String(coords[0]), String(coords[1]), "click", String(btn)];
+          r = await exec("xdotool", args, { timeout: 8000, env });
+        } else if (action === "drag") {
+          const dx = Math.round(Number(a.x2)), dy2 = Math.round(Number(a.y2));
+          if (!Number.isFinite(dx) || !Number.isFinite(dy2)) return fail("drag exige x,y,x2,y2");
+          if (!inBounds(geo, dx, dy2)) return fail(`destino (${dx},${dy2}) fora do display`);
+          r = await exec("xdotool", ["mousemove", String(coords[0]), String(coords[1]), "mousedown", "1", "mousemove", String(dx), String(dy2), "mouseup", "1"], { timeout: 10000, env });
+        } else if (action === "scroll") {
+          const dy = Math.round(Number(a.dy) || -3);
+          const clicks = Math.min(Math.abs(dy), 50) || 1;
+          const btn = dy >= 0 ? 5 : 4;
+          r = await exec("xdotool", ["mousemove", String(coords[0]), String(coords[1]), "click", "--repeat", String(clicks), String(btn)], { timeout: 10000, env });
+        } else if (action === "type") {
+          if (!a.text) return fail("type exige text");
+          r = await exec("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", String(a.text).slice(0, 4000)], { timeout: 30000, env });
+        } else if (action === "key") {
+          if (!a.key || !KEY_RE.test(String(a.key))) return fail(`key inválida (use nome xdotool: Return, ctrl+s, alt+Tab): ${String(a.key || "").slice(0, 60)}`);
+          r = await exec("xdotool", ["key", "--clearmodifiers", String(a.key)], { timeout: 8000, env });
+        } else return fail(`action "${action}" não suportada`);
+        if (r.code !== 0) return fail(`${action} falhou: ${(r.se || r.error || "").trim().slice(0, 200)}`);
+        const active = await activeWindow(s);
+        return devOut({ summary: `${action} ok no desktop (${s.session})${coords[0] != null ? ` em (${coords[0]},${coords[1]})` : ""}${active ? ` — janela ativa: ${active}` : ""}`, data: { action, session: s.session, x: coords[0], y: coords[1], activeWindow: active }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      if (s.session === "wayland") {
+        const missing = [];
+        if (["click", "move", "drag", "scroll"].includes(action) && !s.caps.ydotool) missing.push("ydotool");
+        if (["type", "key"].includes(action) && !s.caps.wtype) missing.push("wtype");
+        return fail(`Wayland sem ${missing.join("/") || "backend de input"} — instale ${missing.join(" e ")} e rode o daemon com acesso ao compositor (ou use X11)`, { capabilities: s.caps });
+      }
+      return fail(`desktop não controlável nesta sessão (${s.session}) — instale xdotool (X11)`, { capabilities: s.caps });
+    } catch (e) {
+      return fail(`desktop falhou: ${String(e && e.message ? e.message : e).slice(0, 200)}`);
+    }
+  },
+});

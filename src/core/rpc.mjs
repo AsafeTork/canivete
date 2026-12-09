@@ -7,12 +7,13 @@ import { randomUUID } from "node:crypto";
 const DEFAULT_AGENT_SESSION_ID = `stdio:${randomUUID()}`;
 export const MCP_AGENT_SESSION_ID = DEFAULT_AGENT_SESSION_ID;
 const READ_ONLY_RE = /read|list|glob|grep|search|fetch|status|tabs|snapshot|lookup|inspect|help|context|_todo$/i;
-const DESTRUCTIVE_RE = /write|edit|patch|bash|delete|send|fill|type|lifecycle|connect|login|task_start|task_mailbox|alerts|report|screencast|exec|todowrite|orchestrate|resolve|skill/i;
+const DESTRUCTIVE_RE = /write|edit|patch|bash|delete|send|fill|type|lifecycle|connect|login|task_start|task_mailbox|alerts|report|screencast|exec|todowrite|orchestrate|resolve|skill|secret|desktop/i;
 const DESTRUCTIVE_ACT_RE = /(^|_)act(_|$)/i;
 
 export function annotationsFor(name = "") {
   // cv_skill apenas lê SKILL.md; refresh:true refaz a busca em disco sem escrever.
   if (name === "cv_skill") return { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
+  if (name === "cv_agent_profile") return { readOnlyHint: false, destructiveHint: false, idempotentHint: true };
   if (DESTRUCTIVE_RE.test(name) || DESTRUCTIVE_ACT_RE.test(name))
     return { readOnlyHint: false, destructiveHint: true, idempotentHint: false };
   if (READ_ONLY_RE.test(name)) return { readOnlyHint: true, destructiveHint: false, idempotentHint: true };
@@ -49,11 +50,11 @@ export function buildToolsList(TOOLS, { sorted = true, annotations = false, desc
 }
 
 // Dispatch único (stdio). Retorna o objeto result ou {error} p/ unknown method.
-export async function dispatchStdio(msg, TOOLS, sendToHost, agentSessionId = DEFAULT_AGENT_SESSION_ID) {
+export async function dispatchStdio(msg, TOOLS, sendToHost, agentSessionId = DEFAULT_AGENT_SESSION_ID, instructions = "") {
   if (msg.method?.startsWith("notifications/")) return null;
   if (msg.id === undefined || msg.id === null) return null;
   if (msg.method === "initialize") {
-    return { id: msg.id, result: { protocolVersion: msg.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" } } };
+    return { id: msg.id, result: { protocolVersion: msg.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" }, ...(instructions ? { instructions: String(instructions).slice(0, 6000) } : {}) } };
   }
   if (msg.method === "ping") return { id: msg.id, result: {} };
   if (msg.method === "tools/list") {
@@ -73,10 +74,10 @@ export async function dispatchStdio(msg, TOOLS, sendToHost, agentSessionId = DEF
 }
 
 // Item do batch HTTP (remote.mjs). Mesmo comportamento, formato remoto.
-export async function dispatchHttpItem(m, TOOLS, agentSessionId = DEFAULT_AGENT_SESSION_ID) {
+export async function dispatchHttpItem(m, TOOLS, agentSessionId = DEFAULT_AGENT_SESSION_ID, instructions = "") {
   if (!m || m.method?.startsWith("notifications/") || m.id === undefined || m.id === null) return null;
   if (m.method === "initialize") {
-    return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" } } };
+    return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" }, ...(instructions ? { instructions: String(instructions).slice(0, 6000) } : {}) } };
   }
   if (m.method === "ping") return { jsonrpc: "2.0", id: m.id, result: {} };
   if (m.method === "tools/list") {

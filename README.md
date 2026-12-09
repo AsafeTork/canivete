@@ -21,6 +21,8 @@ O catálogo é gerado do registro real em [docs/TOOLS.md](docs/TOOLS.md). Em run
 
 As tools especializadas restantes cobrem shell, web search/fetch, Codespaces, mídia, reports de elementos, skills e processos em segundo plano. Consulte `docs/TOOLS.md` para a lista completa e modos. Operações com efeitos continuam separadas das consultas.
 
+Agente autônomo, vault de tokens legível por todos os agentes locais, registro de serviços externos, controle total do PC, ADB profundo e engenharia reversa local: ver `docs/AGENTE-AUTONOMO.md` (`cv_agent_profile`, `cv_secrets`, `cv_services`, `cv_desktop`, `cv_reverse`).
+
 ## Quickstart (5 min)
 
 ```bash

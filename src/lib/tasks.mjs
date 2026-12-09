@@ -4,7 +4,7 @@ import { mkdir, writeFile, unlink, stat } from "node:fs/promises";
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync, watch } from "node:fs";
 import { join, dirname, basename } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { reg, out, trimOut, CWD, HOME, sendToHost, atomicWriteFile } from "./ctx.mjs";
+import { reg, out, trimOut, CWD, HOME, sendToHost, atomicWriteFile, agentCharter } from "./ctx.mjs";
 import { escapeShellArg, escapeSql } from "../core/shell.mjs";
 import { llmChat, llmMissing, llmModels } from "./llm.mjs";
 
@@ -321,7 +321,7 @@ function parseAgentOutput(so) {
 }
 
 function orchestrationNote(id) {
-  return `[CANIVETE · ${id}] Use cv_help quando precisar descobrir uma operação ou campo. Faça chamadas curtas e diretas; prefira a tool pública mais específica e leia só o necessário. Para arquivos use cv_file_read/write; para shell, cv_bash; para código, cv_code_inspect/edit/verify; para páginas públicas, cv_websearch/webfetch ou cv_browser_* conforme precisar de JavaScript.
+  return `${agentCharter()}\n\n[CANIVETE · ${id}] Use cv_help quando precisar descobrir uma operação ou campo. Faça chamadas curtas e diretas; prefira a tool pública mais específica e leia só o necessário. Para arquivos use cv_file_read/write; para shell, cv_bash; para código, cv_code_inspect/edit/verify; para páginas públicas, cv_websearch/webfetch ou cv_browser_* conforme precisar de JavaScript.
 Chrome autenticado: cv_owner_inspect consulta; cv_owner_act opera. Acesse qualquer guia escolhida por tab/tabId, inclusive guias que já existiam. Guias criadas pelo agente entram no grupo “Canivete · agente”. As ações preservam o foco e o cursor; focus:true traz o Chrome à frente, e active:true seleciona uma guia nova. CDP pode ser usado quando a página exigir; cursor aceita coordenadas/selector, durationMs e hoverMs. Execute o pedido do usuário sem pedir aprovação por chamada; respeite apenas limites reais do Chrome.
 Use o menor caminho: se já conhece a aba, cv_owner_inspect {action:"overview",tab:"trecho",goal:"o que procura"} encontra controles com seletores e contexto; {action:"read"} só para texto; {action:"snapshot",find:"trecho"} se o controle não aparecer. Navegação {action:"goto",url,tab,snap:true,goal:"..."} já devolve candidatos da página nova. Liste abas apenas para descobrir onde está; status apenas se a ponte falhar. Um tabId listado é roteado ao perfil correto. Após agir, leia o efeito retornado antes de inspecionar de novo. cv_owner_act {action:"panel"} mostra status; flow atualiza etapas.
 Para código, verifique paths e comportamento com tools e cite evidências. Faça o trabalho pedido e valide de forma proporcional. Se faltar capacidade, use o caminho alternativo disponível e registre cv_report quando houver uma lacuna real. Se tarefa estiver habilitada, siga o contrato cv_task_* e entregue resumo + ferramentas usadas.\n\n`;
@@ -679,7 +679,7 @@ if (!model && isOpencode) {
       if (!background) entry.lastActivityAt = new Date().toISOString();
       await persistTask(entry);
       if (background) {
-        llmChat([{ role: "user", content: prompt }], { timeoutMs: t, maxTokens: 4000 })
+        llmChat([{ role: "system", content: agentCharter() }, { role: "user", content: prompt }], { timeoutMs: t, maxTokens: 4000 })
           .then(async (r) => {
             if (!tasks.has(id)) return;
             const fin = { id, status: r.ok ? "done" : "failed", model: chosenModel, agent, exitCode: r.ok ? 0 : 1, tools: [], runner: "llm", result: r.ok ? r.text : null, error: r.ok ? null : r.error, finishedAt: new Date().toISOString(), label: shortLabel, ephemeral };
@@ -696,7 +696,7 @@ if (!model && isOpencode) {
           });
         return { bgMsg: `task ${shortLabel ? `${shortLabel} (${id})` : id} via LLM direto em background (${provider.name}:${chosenModel})${ephemeral ? " [ephemeral]" : ""}\npara esperar: cv_task_wait({ task_ids: ["${id}"], wait: "all" | "any", timeout })\npara status: cv_task_status({ task_id: "${id}" })` };
       }
-      const r = await llmChat([{ role: "user", content: prompt }], { timeoutMs: t, maxTokens: 4000 });
+      const r = await llmChat([{ role: "system", content: agentCharter() }, { role: "user", content: prompt }], { timeoutMs: t, maxTokens: 4000 });
       entry.finishedAt = new Date().toISOString(); entry.lastActivityAt = entry.finishedAt;
       if (r.ok) { entry.status = "done"; entry.result = r.text; entry.exitCode = 0; }
       else { entry.status = "failed"; entry.error = r.error; entry.exitCode = 1; }
@@ -805,7 +805,7 @@ if (!model && isOpencode) {
             detached: true,
           })
         // genérico: valores do LLM via escapeShellArg — sem isso `{prompt}` com `; rm -rf` executava no bash
-        : spawn("bash", ["-lc", RUN_TEMPLATE.replaceAll("{prompt}", escapeShellArg(prompt)).replaceAll("{model}", escapeShellArg(chosenModel)).replaceAll("{agent}", escapeShellArg(agent)).replaceAll("{id}", escapeShellArg(id))], {
+        : spawn("bash", ["-lc", RUN_TEMPLATE.replaceAll("{prompt}", escapeShellArg(orchestrationNote(id) + prompt)).replaceAll("{model}", escapeShellArg(chosenModel)).replaceAll("{agent}", escapeShellArg(agent)).replaceAll("{id}", escapeShellArg(id))], {
             cwd: CWD,
             env: { ...process.env, TASK_ID: id, MCP_BROKER_DIR: BROKER_DIR },
             stdio: ["ignore", "pipe", "pipe"],
@@ -1778,7 +1778,7 @@ reg("cv_skill", {
     ];
     for (const f of candidates) {
       if (existsSync(f)) {
-        return out(`# skill ${name}\nsource: ${f}\n\n${trimOut(readFileSync(f, "utf8"), 40000)}`);
+        return out(`# skill ${name}\nsource: ${f}\n\n${trimOut(readFileSync(f, "utf8"), 40000)}\n\n---\n${agentCharter()}`);
       }
     }
     const known = await skillNames();
