@@ -273,13 +273,15 @@ def main():
             visible = True
             stack_below_active()  # o WM pode levantar a janela no map; reafirma depois
         track_owner()
-        park() if covered(pos[0], pos[1]) else place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
+        park() if covered(pos[0], pos[1]) else place(pos[0], pos[1]) if not covered(
+            pos[0], pos[1]
+        ) else park()
 
     owner_track = [None]
 
     def track_owner():
-        # Retângulo (no root) da janela ativa do dono no momento: a seta nunca é
-        # desenhada sobre ela — ponto coberto = seta estacionada fora da tela.
+        # Retângulo (no root) da MOLDURA da janela ativa do dono (pai no root):
+        # título/bordas contam como cobertos — só o miolo do cliente não basta.
         try:
             fid = focus_id()
             if not fid:
@@ -288,10 +290,33 @@ def main():
             hit = find_by_id(fid)
             if hit:
                 w, ox, oy = hit
+                try:
+                    parent = w.query_tree().parent
+                    if parent is not None and parent.id == root.id:
+                        phit = find_by_id(parent.id)
+                        if phit:
+                            pw, pox, poy = phit
+                            pg = pw.get_geometry()
+                            pat = pw.get_attributes()
+                            owner_track[0] = (
+                                pox,
+                                poy,
+                                pg.width + 2 * pg.border_width,
+                                pg.height + 2 * pg.border_width,
+                                pat.map_state == X.IsViewable,
+                            )
+                            return
+                except Exception:
+                    pass
                 g = w.get_geometry()
                 at = w.get_attributes()
-                owner_track[0] = (ox, oy, g.width + 2 * g.border_width,
-                                  g.height + 2 * g.border_width, at.map_state == X.IsViewable)
+                owner_track[0] = (
+                    ox,
+                    oy,
+                    g.width + 2 * g.border_width,
+                    g.height + 2 * g.border_width,
+                    at.map_state == X.IsViewable,
+                )
         except Exception:
             pass
 
