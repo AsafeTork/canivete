@@ -120,6 +120,30 @@ async function activeWindow(s) {
   return r.code === 0 ? (r.so || "").trim().slice(0, 120) : null;
 }
 
+// id da janela por trecho do título (p/ windowactivate --sync: foco garantido na
+// MESMA invocação do xdotool, sem correr o risco de digitar na janela do dono).
+// Poll com teto: janela recém-aberta pode demorar a mapear sob carga.
+async function findWindowIdWait(s, needle, timeoutMs = 6000) {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const id = await findWindowId(s, needle);
+    if (id) return id;
+    if (Date.now() >= deadline) return null;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+}
+async function findWindowId(s, needle) {
+  if (s.session !== "x11" || !needle) return null;
+  const r = await exec("wmctrl", ["-l"], { timeout: 8000, env: xenv(s) });
+  if (r.code !== 0) return null;
+  const n = String(needle).toLowerCase();
+  for (const ln of String(r.so || "").split("\n")) {
+    const m = ln.match(/^(0x[0-9a-fA-F]+)\s+.*?\s(\S.*?)\s*$/) || ln.match(/^(0x[0-9a-fA-F]+)\s+-?\d+\s+(.*)$/);
+    if (m && m[2] && m[2].toLowerCase().includes(n)) return m[1];
+  }
+  return null;
+}
+
 async function listWindows(s) {
   if (s.session === "x11") {
     const r = await exec("wmctrl", ["-lG"], { timeout: 8000, env: xenv(s) });
@@ -138,7 +162,7 @@ reg("cv_desktop", {
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll", "vcursor-hide"], default: "status" },
+      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll", "vcursor-hide", "close-window"], default: "status" },
       durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
       dwellMs: { type: "number", description: "vcursor-hover: pausa no alvo p/ apps reagirem ao hover (default 900, máx 5000)" },
       style: { type: "string", enum: ["ease", "linear"], description: "vcursor-move*: ease cúbica do navegador (default) ou linear contínuo" },
@@ -256,6 +280,25 @@ reg("cv_desktop", {
         const active = await activeWindow(s);
         return devOut({ summary: `janela ativada: ${active || a.window}`, data: { action, activeWindow: active }, telemetry: { execution_time_ms: Date.now() - t0 } });
       }
+      if (action === "close-window") {
+        // Fecha via WM_DELETE (wmctrl -c) — o equivalente sem mouse ao botão X, que o
+        // clique sintético não aciona (xfwm4 ignora ButtonPress forjado na moldura).
+        if (!a.window) return fail("close-window exige window (trecho do título ou id 0x...)");
+        if (s.session !== "x11") return fail(`close-window exige X11/wmctrl (sessão ${s.session})`);
+        const wid = /^0x[0-9a-fA-F]+$/.test(String(a.window)) ? String(a.window) : await findWindowIdWait(s, a.window, 3000);
+        if (!wid) return fail(`janela "${a.window}" não encontrada em 3s — nada fechado`);
+        const args = ["-i", "-c", wid];
+        const r = await exec("wmctrl", args, { timeout: 8000, env: xenv(s) });
+        if (r.code !== 0) return fail(`janela "${a.window}" não fechada (sem match ou wmctrl falhou)`);
+        // poll curto: pode sumir na hora ou abrir diálogo (não-salvo) — reporta sem insistir
+        let gone = false;
+        for (let i = 0; i < 5 && !gone; i++) {
+          const wins = await listWindows(s);
+          gone = !wins.some((w) => String(w.title || "").toLowerCase().includes(String(a.window).toLowerCase()));
+          if (!gone) await new Promise((res) => setTimeout(res, 300));
+        }
+        return devOut({ summary: gone ? `janela "${a.window}" fechada via WM_DELETE (sem tocar no cursor)` : `WM_DELETE enviado p/ "${a.window}" mas a janela segue aberta (diálogo de confirmação?) — feche pelo diálogo, não pelo cursor real`, data: { action, window: a.window, closed: gone }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
       if (action.startsWith("vcursor-")) {
         if (s.session !== "x11") return fail(`cursor virtual exige X11 (sessão ${s.session}); em Wayland o cursor é do compositor`, { capabilities: s.caps });
         const dur = Number.isFinite(Number(a.durationMs)) && a.durationMs !== undefined ? Math.min(Math.max(Math.round(Number(a.durationMs)), 0), 3000) : undefined;
@@ -333,10 +376,41 @@ reg("cv_desktop", {
           r = await exec("xdotool", ["mousemove", String(coords[0]), String(coords[1]), "click", "--repeat", String(clicks), String(btn)], { timeout: 10000, env });
         } else if (action === "type") {
           if (!a.text) return fail("type exige text");
-          r = await exec("xdotool", ["type", "--clearmodifiers", "--delay", "12", "--", String(a.text).slice(0, 4000)], { timeout: 30000, env });
+          // multilinha de verdade: 1 invocação xdotool (activate --sync + type/Return
+          // por linha, delay 2ms) — o type cru perdia os \n e ia tudo numa linha só,
+          // e o delay 12ms custava ~4s p/ 350 chars. Com window=, o foco é garantido
+          // na mesma invocação (nada digitado na janela errada).
+          // xdotool type é ganancioso (consome o resto da invocação como texto), então
+          // cada linha vira uma invocação própria unida por && num único bash -lc.
+          const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+          const parts = [];
+          if (a.window) {
+            const wid = await findWindowIdWait(s, a.window);
+            if (!wid) return fail(`janela "${a.window}" não encontrada em 6s — type abortado (nada digitado)`, { window: a.window });
+            parts.push(`xdotool windowactivate --sync ${wid}`);
+          }
+          const lines = String(a.text).split(/\r?\n/).slice(0, 200);
+          lines.forEach((ln, i) => {
+            if (i > 0) parts.push("xdotool key --clearmodifiers Return");
+            if (ln) parts.push(`xdotool type --clearmodifiers --delay 2 -- ${q(ln.slice(0, 4000))}`);
+          });
+          if (!parts.length) parts.push("true");
+          r = await exec("bash", ["-lc", parts.join(" && ")], { timeout: 30000, env });
+          if (r.code === 0 && a.window) {
+            const aw = await activeWindow(s);
+            if (aw && !aw.toLowerCase().includes(String(a.window).toLowerCase()))
+              return fail(`type executado mas foco conferido divergiu (ativa: "${aw}") — revise antes de redigitar`, { window: a.window, activeWindow: aw });
+          }
         } else if (action === "key") {
           if (!a.key || !KEY_RE.test(String(a.key))) return fail(`key inválida (use nome xdotool: Return, ctrl+s, alt+Tab): ${String(a.key || "").slice(0, 60)}`);
-          r = await exec("xdotool", ["key", "--clearmodifiers", String(a.key)], { timeout: 8000, env });
+          const chain = [];
+          if (a.window) {
+            const wid = await findWindowIdWait(s, a.window);
+            if (!wid) return fail(`janela "${a.window}" não encontrada em 6s — key abortada (nada pressionado)`, { window: a.window });
+            chain.push("windowactivate", "--sync", wid);
+          }
+          chain.push("key", "--clearmodifiers", String(a.key));
+          r = await exec("xdotool", chain, { timeout: 8000, env });
         } else return fail(`action "${action}" não suportada`);
         if (r.code !== 0) return fail(`${action} falhou: ${(r.se || r.error || "").trim().slice(0, 200)}`);
         const active = await activeWindow(s);

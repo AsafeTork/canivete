@@ -87,7 +87,12 @@ e o drag sintético **não** selecionou texto no VTE; nesses casos para-se e avi
 jamais se toma o cursor real. `vcursor-hover {x,y,dwellMs}` estaciona a seta no
 alvo repetindo Enter/Motion durante a pausa e Leave no fim; `vcursor-drag` e
 `vcursor-scroll` fazem press+motion mascarado e Button4/5 sintéticos;
-`vcursor-hide` recolhe a seta.
+`vcursor-hide` recolhe a seta. Teclado com foco garantido: `type`/`key` aceitam
+`window:"trecho do título"` (uma invocação `windowactivate --sync` + digitação,
+multilinha com `Return` explícito entre linhas e delay 2ms — o `type` cru perdia
+os `\n` e custava 12ms/char) e abortam sem digitar se a janela não existir.
+Fechar janela sem cursor é `close-window` (WM_DELETE do wmctrl) — o botão X da
+moldura do xfwm4 ignora clique sintético, medido nas missões.
 Medição do ciclo ver→clica→ver→clica: **763ms** (ver ~87ms, clica ~294ms com glide
 220ms) depois que o `sessionInfo` passou a cachear a sondagem de binários — antes
 era 4,44s porque cada chamada sondava 7 binários via bash.
