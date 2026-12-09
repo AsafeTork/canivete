@@ -200,6 +200,12 @@ def main():
     place_count = [0]
 
     def place(x, y):
+        # Guarda final: ponto sob a moldura do dono nunca é desenhado — nem por
+        # engano de quem chamou (rect relido agora, a cada frame).
+        refresh_owner()
+        if covered(x, y):
+            park()
+            return
         place_count[0] += 1
         if place_count[0] % 3 == 0:
             stack_below_active()
@@ -315,20 +321,35 @@ def main():
                         pg = pw.get_geometry()
                         pat = pw.get_attributes()
                         owner_track[0] = (fid, pox, poy, pg.width + 2 * pg.border_width,
-                                          pg.height + 2 * pg.border_width, pat.map_state == X.IsViewable)
+                                          pg.height + 2 * pg.border_width, pat.map_state == X.IsViewable, pw, True)
                         return
             except Exception:
                 pass
             g = w.get_geometry()
             at = w.get_attributes()
             owner_track[0] = (fid, ox, oy, g.width + 2 * g.border_width,
-                              g.height + 2 * g.border_width, at.map_state == X.IsViewable)
+                              g.height + 2 * g.border_width, at.map_state == X.IsViewable, w, False)
         except Exception:
             pass
 
     def covered(x, y):
         t = owner_track[0]
         return bool(t and t[5] and t[1] <= x < t[1] + t[3] and t[2] <= y < t[2] + t[4])
+
+    def refresh_owner():
+        # Por frame durante o glide: relê a geometria da moldura cacheada (2 X calls)
+        # p/ a decisão de cobertura nunca usar retângulo vencido na borda.
+        t = owner_track[0]
+        if t and len(t) > 7 and t[7] and t[6] is not None:
+            try:
+                g = t[6].get_geometry()
+                at = t[6].get_attributes()
+                owner_track[0] = (t[0], g.x, g.y, g.width + 2 * g.border_width,
+                                  g.height + 2 * g.border_width, at.map_state == X.IsViewable, t[6], True)
+                return
+            except Exception:
+                pass
+        track_owner()
 
     def park():
         try:
@@ -360,6 +381,7 @@ def main():
                 track_owner()
                 set_shape(shape_for(nx, ny))
                 stack_below_active()
+            refresh_owner()
             if covered(nx, ny) or not show_cursor:
                 if not parked:
                     park()
@@ -439,6 +461,9 @@ def main():
         prev = []
         try:
             for i in range(18):
+                refresh_owner()
+                if covered(cx, cy):
+                    break
                 t = i / 17
                 r = 6 + t * 22
                 fade = 1 - t
@@ -655,6 +680,7 @@ def main():
                 track_owner()
                 set_shape(shape_for(nx, ny))
                 stack_below_active()
+            refresh_owner()
             if covered(nx, ny) or not show_cursor:
                 if not dparked:
                     park()
