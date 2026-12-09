@@ -91,6 +91,11 @@ alvo repetindo Enter/Motion durante a pausa e Leave no fim; `vcursor-drag` e
 na pilha e nunca são desenhados sobre ela** (ponto coberto pela janela dele =
 seta estacionada fora da tela até sair da área dela) — ele só as vê em área exposta
 ou minimizando a própria janela; e somem sozinhas após 1,5s paradas.
+Por padrão o trabalho é **silencioso** (`show:false` em `vcursor-*`): a seta nem é
+desenhada durante glide/clique/hover — só aparece com `show:true` explícito quando
+o dono quer ver a trajetória. Janelas do agente ficam sempre em destaque
+secundário: abaixo da janela ativa do dono, minimizadas quando abertas por
+`open-app`, nunca por cima do que ele está usando.
 `open-app {command,args}` abre app minimizado devolvendo o foco anterior (janela
 nova nasce na frente por padrão — o flash do primeiro frame é inevitável no X11,
 minimizar+refocar logo em seguida é a mitigação). Teclado com foco garantido: `type`/`key` aceitam

@@ -331,15 +331,18 @@ def main():
         except Exception:
             pass
 
-    def glide(tx, ty, duration_ms=None, style=None):
+    def glide(tx, ty, duration_ms=None, style=None, show_cursor=True):
         sx, sy = pos
         dist = math.hypot(tx - sx, ty - sy)
         if duration_ms is None:
             duration_ms = max(180, min(900, 120 + dist * 0.35))
         steps = max(1, int(duration_ms / 16))
-        show()
+        if show_cursor:
+            show()
+        else:
+            park()
         track_owner()
-        parked = False
+        parked = not show_cursor
         for i in range(1, steps + 1):
             t = i / steps
             ease = (
@@ -351,7 +354,7 @@ def main():
                 track_owner()
                 set_shape(shape_for(nx, ny))
                 stack_below_active()
-            if covered(nx, ny):
+            if covered(nx, ny) or not show_cursor:
                 if not parked:
                     park()
                     parked = True
@@ -419,7 +422,9 @@ def main():
         disp.send_event(target, ev, propagate=False)
         disp.flush()
 
-    def pulse(cx, cy):
+    def pulse(cx, cy, show_cursor=True):
+        if not show_cursor:
+            return
         stack_below_active()
         track_owner()
         if covered(cx, cy):
@@ -523,13 +528,13 @@ def main():
         disp.send_event(target, ev, propagate=False)
         disp.flush()
 
-    def do_hover(tx, ty, duration_ms=None, dwell_ms=900, wid=None):
+    def do_hover(tx, ty, duration_ms=None, dwell_ms=900, wid=None, show_cursor=True):
         # REGRA DO DONO: nunca mover o cursor real. Hover sintético completo:
         # EnterNotify forjado + MotionNotify repetido na pausa + LeaveNotify no fim —
         # é a sequência que faz widget mudar cor/tamanho como com o cursor real.
         real_before = real_pointer()
         prev_focus = focus_id()
-        ms = glide(tx, ty, duration_ms)
+        ms = glide(tx, ty, duration_ms, show_cursor=show_cursor)
         hit = find_by_id(int(wid, 16)) if wid else None
         target, ox, oy = hit if hit else find_target(tx, ty)
         set_shape(shape_for(tx, ty))
@@ -619,12 +624,12 @@ def main():
         walk(root, 0, 0)
         return found[0]
 
-    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None, wid=None):
+    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None, wid=None, show_cursor=True):
         # drag sintético: press + MotionNotify com máscara do botão ao longo do trajeto
         # + release (seleção/arraste em apps que aceitam XSendEvent). Real intocado.
         real_before = real_pointer()
         prev_focus = focus_id()
-        ms = glide(tx, ty, duration_ms)
+        ms = glide(tx, ty, duration_ms, show_cursor=show_cursor)
         set_shape(shape_for(tx, ty))
         place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
         hit = find_by_id(int(wid, 16)) if wid else None
@@ -644,7 +649,7 @@ def main():
                 track_owner()
                 set_shape(shape_for(nx, ny))
                 stack_below_active()
-            if covered(nx, ny):
+            if covered(nx, ny) or not show_cursor:
                 if not dparked:
                     park()
                     dparked = True
@@ -658,7 +663,7 @@ def main():
         pos[0], pos[1] = int(tx2), int(ty2)
         tgt, tox, toy = find_target(tx2, ty2)
         send_button(tgt, tox, toy, tx2, ty2, button, False)
-        pulse(tx2, ty2)
+        pulse(tx2, ty2, show_cursor)
         restored = restore_focus(prev_focus, target)
         real_after = real_pointer()
         return {
@@ -671,11 +676,11 @@ def main():
             "focusRestored": restored,
         }
 
-    def do_scroll(tx, ty, dy, duration_ms=None, wid=None):
+    def do_scroll(tx, ty, dy, duration_ms=None, wid=None, show_cursor=True):
         # scroll sintético: Button4/5 repetidos na janela sob a seta
         real_before = real_pointer()
         prev_focus = focus_id()
-        ms = glide(tx, ty, duration_ms)
+        ms = glide(tx, ty, duration_ms, show_cursor=show_cursor)
         set_shape(shape_for(tx, ty))
         place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
         hit = find_by_id(int(wid, 16)) if wid else None
@@ -701,12 +706,12 @@ def main():
             "focusRestored": restored,
         }
 
-    def do_click(tx, ty, button, double, duration_ms=None, wid=None):
+    def do_click(tx, ty, button, double, duration_ms=None, wid=None, show_cursor=True):
         # REGRA DO DONO: nunca mover o cursor real — clique sintético (XSendEvent)
         # na janela sob a seta virtual, após o glide desenhado até o alvo.
         real_before = real_pointer()
         prev_focus = focus_id()
-        ms = glide(tx, ty, duration_ms)
+        ms = glide(tx, ty, duration_ms, show_cursor=show_cursor)
         hit = find_by_id(int(wid, 16)) if wid else None
         target, ox, oy = hit if hit else find_target(tx, ty)
         set_shape(shape_for(tx, ty))
@@ -718,7 +723,7 @@ def main():
             send_button(target, ox, oy, tx, ty, button, False)
             if k + 1 < reps:
                 time.sleep(0.15)
-        pulse(tx, ty)
+        pulse(tx, ty, show_cursor)
         restored = restore_focus(prev_focus, target)
         real_after = real_pointer()
         return {
@@ -809,7 +814,13 @@ def main():
                 )
             elif op == "move":
                 tx, ty = int(cmd["x"]), int(cmd["y"])
-                ms = glide(tx, ty, cmd.get("durationMs"), cmd.get("style"))
+                ms = glide(
+                    tx,
+                    ty,
+                    cmd.get("durationMs"),
+                    cmd.get("style"),
+                    cmd.get("show", True),
+                )
                 respond(
                     {
                         "ok": True,
@@ -827,6 +838,7 @@ def main():
                     cmd.get("durationMs"),
                     cmd.get("dwellMs", 900),
                     cmd.get("wid"),
+                    cmd.get("show", True),
                 )
                 respond(
                     {
@@ -848,6 +860,7 @@ def main():
                     int(cmd.get("button") or 1),
                     cmd.get("durationMs"),
                     cmd.get("wid"),
+                    cmd.get("show", True),
                 )
                 respond(
                     {
@@ -864,6 +877,7 @@ def main():
                     int(cmd.get("dy") or -3),
                     cmd.get("durationMs"),
                     cmd.get("wid"),
+                    cmd.get("show", True),
                 )
                 respond(
                     {

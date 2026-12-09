@@ -215,6 +215,7 @@ reg("cv_desktop", {
       durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
       wid: { type: "string", description: "snapshot: id da janela (0x...) p/ capturar SÓ ela, mesmo sobreposta" },
       focus: { type: "boolean", description: "type/key com window: true ativa a janela antes (rouba foco, opt-in); default false digita em segundo plano sem focar" },
+      show: { type: "boolean", default: false, description: "vcursor-*: true mostra a seta virtual deslizando (só quando o dono quer ver); default false = silencioso, seta nunca aparece" },
       dwellMs: { type: "number", description: "vcursor-hover: pausa no alvo p/ apps reagirem ao hover (default 900, máx 5000)" },
       style: { type: "string", enum: ["ease", "linear"], description: "vcursor-move*: ease cúbica do navegador (default) ou linear contínuo" },
       width: { type: "number", description: "snapshot: largura alvo px (default 1280)" },
@@ -440,7 +441,7 @@ reg("cv_desktop", {
         if (!Number.isFinite(vx) || !Number.isFinite(vy)) return fail(`${action} exige x e y`);
         if (!inBounds(geo, vx, vy)) return fail(`coordenada (${vx},${vy}) fora do display ${geo ? `${geo.width}x${geo.height}` : "?"}`);
         if (action === "vcursor-move") {
-          const r = await vcCall(s, { cmd: "move", x: vx, y: vy, ...(a.style ? { style: a.style } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) });
+          const r = await vcCall(s, { cmd: "move", x: vx, y: vy, ...(a.style ? { style: a.style } : {}), ...(dur !== undefined ? { durationMs: dur } : {}), show: a.show === true });
           if (!r.ok) return fail(`cursor virtual não deslizou: ${r.error || "?"}`);
           return devOut({ summary: `cursor virtual deslizou suave p/ (${vx},${vy}) em ${r.durationMs}ms — seu cursor real segue em (${r.real.x},${r.real.y}), parado`, data: { action, pos: r.pos, durationMs: r.durationMs, real: r.real }, telemetry: { execution_time_ms: Date.now() - t0 } });
         }
@@ -456,18 +457,18 @@ reg("cv_desktop", {
             const x2 = Math.round(Number(a.x2)), y2 = Math.round(Number(a.y2));
             if (!Number.isFinite(x2) || !Number.isFinite(y2) || !inBounds(geo, x2, y2)) return fail(`drag exige x2/y2 dentro do display (x2=${a.x2}, y2=${a.y2})`);
             const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
-            const r = await vcCall(s, { cmd: "drag", x: vx, y: vy, x2, y2, button: btn, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+            const r = await vcCall(s, { cmd: "drag", x: vx, y: vy, x2, y2, button: btn, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}), show: a.show === true }, 30000);
             if (!r.ok) return fail(`drag virtual falhou: ${r.error || "?"}`);
             return devOut({ summary: `drag sintético (${vx},${vy})→(${x2},${y2}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved, focusRestored: !!r.focusRestored }, telemetry: { execution_time_ms: Date.now() - t0 } });
           }
           const dy = Math.round(Number(a.dy) || -3);
-          const r = await vcCall(s, { cmd: "scroll", x: vx, y: vy, dy, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+          const r = await vcCall(s, { cmd: "scroll", x: vx, y: vy, dy, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}), show: a.show === true }, 30000);
           if (!r.ok) return fail(`scroll virtual falhou: ${r.error || "?"}`);
           return devOut({ summary: `scroll sintético ${r.clicks}× (botão ${r.button}) em (${vx},${vy}) na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, clicks: r.clicks, button: r.button, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved, focusRestored: !!r.focusRestored }, telemetry: { execution_time_ms: Date.now() - t0 } });
         }
         if (action === "vcursor-hover") {
           const dwell = a.dwellMs === undefined ? 900 : Math.min(Math.max(Math.round(Number(a.dwellMs) || 0), 0), 5000);
-          const r = await vcCall(s, { cmd: "hover", x: vx, y: vy, dwellMs: dwell, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+          const r = await vcCall(s, { cmd: "hover", x: vx, y: vy, dwellMs: dwell, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}), show: a.show === true }, 30000);
           if (!r.ok) return fail(`hover virtual falhou: ${r.error || "?"}`);
           return devOut({
             summary: `hover sintético em (${vx},${vy}) por ${r.dwellMs}ms (glide ${r.durationMs}ms, janela "${(r.target && r.target.title) || "?"}") — Enter+Motion repetido durante a pausa e Leave no fim (sequência de hover real); cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`,
@@ -476,7 +477,7 @@ reg("cv_desktop", {
           });
         }
         const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
-        const r = await vcCall(s, { cmd: "click", x: vx, y: vy, button: btn, double: !!a.double, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) });
+        const r = await vcCall(s, { cmd: "click", x: vx, y: vy, button: btn, double: !!a.double, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}), show: a.show === true });
         if (!r.ok) return fail(`clique virtual falhou: ${r.error || "?"}`);
         return devOut({
           summary: `clique sintético em (${vx},${vy}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — seu cursor real intocado (${r.realBefore.x},${r.realBefore.y} → ${r.realAfter.x},${r.realAfter.y})`,
