@@ -169,13 +169,40 @@ def main():
         except Exception:
             return {"x": None, "y": None}
 
+    def focus_id():
+        try:
+            f = disp.get_input_focus().focus
+            return f.id if f else None
+        except Exception:
+            return None
+
+    def restore_focus(prev_id, target_win):
+        # Alguns WMs/apps ativam a janela ao receber botão (mesmo sintético): devolve
+        # foco e pilha ao dono imediatamente — a janela dele nunca fica para trás.
+        if not prev_id or prev_id <= 1:
+            return False
+        try:
+            cur = disp.get_input_focus().focus
+            if cur is not None and cur.id == prev_id:
+                return False
+            prev = disp.create_resource_object("window", prev_id)
+            prev.set_input_focus(X.RevertToParent, X.CurrentTime)
+            if target_win is not None and target_win.id != prev_id:
+                try:
+                    target_win.configure(sibling=prev, stack_mode=X.Below)
+                except Exception:
+                    pass
+            disp.flush()
+            return True
+        except Exception:
+            return False
+
     def place(x, y):
         win.configure(
             x=int(x) - cur_tip[0][0],
             y=int(y) - cur_tip[0][1],
             width=W,
             height=H,
-            stack_mode=X.Above,
         )
         disp.flush()
 
@@ -219,12 +246,65 @@ def main():
             pass
         return "arrow"
 
+    def stack_below_active():
+        # A seta/pulso ficam imediatamente abaixo da moldura da janela ativa do dono:
+        # visíveis só quando ele expõe as janelas de trás (minimiza a dele p/ ver).
+        try:
+            f = disp.get_input_focus().focus
+            if not f or f.id == win.id:
+                return
+            parent = f.query_tree().parent
+            sib = parent if (parent is not None and parent.id == root.id) else f
+            win.configure(sibling=sib, stack_mode=X.Below)
+            pulse_win.configure(sibling=sib, stack_mode=X.Below)
+            disp.flush()
+        except Exception as e:
+            try:
+                with open("/tmp/opencode/vcursor-debug.log", "a") as fh:
+                    fh.write(f"stack_below_active: {e!r}\n")
+            except Exception:
+                pass
+
     def show():
         nonlocal visible
+        stack_below_active()
         if not visible:
             win.map()
             visible = True
-        place(pos[0], pos[1])
+            stack_below_active()  # o WM pode levantar a janela no map; reafirma depois
+        track_owner()
+        park() if covered(pos[0], pos[1]) else place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
+
+    owner_track = [None]
+
+    def track_owner():
+        # Retângulo (no root) da janela ativa do dono no momento: a seta nunca é
+        # desenhada sobre ela — ponto coberto = seta estacionada fora da tela.
+        try:
+            fid = focus_id()
+            if not fid:
+                owner_track[0] = None
+                return
+            hit = find_by_id(fid)
+            if hit:
+                w, ox, oy = hit
+                g = w.get_geometry()
+                at = w.get_attributes()
+                owner_track[0] = (ox, oy, g.width + 2 * g.border_width,
+                                  g.height + 2 * g.border_width, at.map_state == X.IsViewable)
+        except Exception:
+            pass
+
+    def covered(x, y):
+        t = owner_track[0]
+        return bool(t and t[4] and t[0] <= x < t[0] + t[2] and t[1] <= y < t[1] + t[3])
+
+    def park():
+        try:
+            win.configure(x=-100, y=-100, width=W, height=H)
+            disp.flush()
+        except Exception:
+            pass
 
     def glide(tx, ty, duration_ms=None, style=None):
         sx, sy = pos
@@ -233,6 +313,8 @@ def main():
             duration_ms = max(180, min(900, 120 + dist * 0.35))
         steps = max(1, int(duration_ms / 16))
         show()
+        track_owner()
+        parked = False
         for i in range(1, steps + 1):
             t = i / steps
             ease = (
@@ -240,10 +322,17 @@ def main():
             )  # cubic-out = glide do navegador
             nx = round(sx + (tx - sx) * ease)
             ny = round(sy + (ty - sy) * ease)
-            place(nx, ny)
             if i % 6 == 0 or i == steps:
+                track_owner()
                 set_shape(shape_for(nx, ny))
+                stack_below_active()
+            if covered(nx, ny):
+                if not parked:
+                    park()
+                    parked = True
+            else:
                 place(nx, ny)
+                parked = False
             if i < steps:
                 time.sleep(0.016)
         pos[0], pos[1] = int(tx), int(ty)
@@ -306,6 +395,10 @@ def main():
         disp.flush()
 
     def pulse(cx, cy):
+        stack_below_active()
+        track_owner()
+        if covered(cx, cy):
+            return  # pulso atrás da janela do dono: nem desenhado por cima
         # anel lime expandindo e apagando — equivalente visual ao ubPulse do navegador
         prev = []
         try:
@@ -338,9 +431,10 @@ def main():
                     y=int(cy) - 32,
                     width=64,
                     height=64,
-                    stack_mode=X.Above,
                 )
                 pulse_win.map()
+                if i == 0:
+                    stack_below_active()
                 disp.flush()
                 for old in prev:
                     try:
@@ -353,7 +447,7 @@ def main():
                 except Exception:
                     pass
                 time.sleep(0.018)
-            pulse_win.unmap()
+            pulse_win.configure(x=-100, y=-100, width=64, height=64)
             disp.flush()
         except Exception:
             pass
@@ -409,11 +503,12 @@ def main():
         # EnterNotify forjado + MotionNotify repetido na pausa + LeaveNotify no fim —
         # é a sequência que faz widget mudar cor/tamanho como com o cursor real.
         real_before = real_pointer()
+        prev_focus = focus_id()
         ms = glide(tx, ty, duration_ms)
         hit = find_by_id(int(wid, 16)) if wid else None
         target, ox, oy = hit if hit else find_target(tx, ty)
         set_shape(shape_for(tx, ty))
-        place(pos[0], pos[1])
+        place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
         dwell = max(0, min(int(dwell_ms or 0), 5000))
         send_crossing(target, ox, oy, tx, ty, True)
         end = time.time() + dwell / 1000.0
@@ -424,6 +519,7 @@ def main():
                 break
             time.sleep(min(0.3, left))
         send_crossing(target, ox, oy, tx, ty, False)
+        restored = restore_focus(prev_focus, target)
         real_after = real_pointer()
         return {
             "method": "xsend-enter-motion-hover",
@@ -433,6 +529,7 @@ def main():
             "realBefore": real_before,
             "realAfter": real_after,
             "realMoved": real_before != real_after,
+            "focusRestored": restored,
         }
 
     def capture_window(wid_str, out):
@@ -501,24 +598,34 @@ def main():
         # drag sintético: press + MotionNotify com máscara do botão ao longo do trajeto
         # + release (seleção/arraste em apps que aceitam XSendEvent). Real intocado.
         real_before = real_pointer()
+        prev_focus = focus_id()
         ms = glide(tx, ty, duration_ms)
         set_shape(shape_for(tx, ty))
-        place(pos[0], pos[1])
+        place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
         hit = find_by_id(int(wid, 16)) if wid else None
         target, ox, oy = hit if hit else find_target(tx, ty)
         send_button(target, ox, oy, tx, ty, button, True)
         time.sleep(0.08)
         steps = 24
         sx, sy = tx, ty
+        track_owner()
+        dparked = False
         for i in range(1, steps + 1):
             t = i / steps
             ease = 1 - (1 - t) ** 3
             nx = round(sx + (tx2 - sx) * ease)
             ny = round(sy + (ty2 - sy) * ease)
-            place(nx, ny)
             if i % 6 == 0 or i == steps:
+                track_owner()
                 set_shape(shape_for(nx, ny))
+                stack_below_active()
+            if covered(nx, ny):
+                if not dparked:
+                    park()
+                    dparked = True
+            else:
                 place(nx, ny)
+                dparked = False
             tgt, tox, toy = find_target(nx, ny)
             send_motion(tgt, tox, toy, nx, ny, state=(0x100 << (button - 1)))
             if i < steps:
@@ -527,6 +634,7 @@ def main():
         tgt, tox, toy = find_target(tx2, ty2)
         send_button(tgt, tox, toy, tx2, ty2, button, False)
         pulse(tx2, ty2)
+        restored = restore_focus(prev_focus, target)
         real_after = real_pointer()
         return {
             "method": "xsend-drag",
@@ -535,14 +643,16 @@ def main():
             "realBefore": real_before,
             "realAfter": real_after,
             "realMoved": real_before != real_after,
+            "focusRestored": restored,
         }
 
     def do_scroll(tx, ty, dy, duration_ms=None, wid=None):
         # scroll sintético: Button4/5 repetidos na janela sob a seta
         real_before = real_pointer()
+        prev_focus = focus_id()
         ms = glide(tx, ty, duration_ms)
         set_shape(shape_for(tx, ty))
-        place(pos[0], pos[1])
+        place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
         hit = find_by_id(int(wid, 16)) if wid else None
         target, ox, oy = hit if hit else find_target(tx, ty)
         btn = 4 if dy < 0 else 5
@@ -552,6 +662,7 @@ def main():
             time.sleep(0.02)
             send_button(target, ox, oy, tx, ty, btn, False)
             time.sleep(0.02)
+        restored = restore_focus(prev_focus, target)
         real_after = real_pointer()
         return {
             "method": "xsend-scroll",
@@ -562,17 +673,19 @@ def main():
             "realBefore": real_before,
             "realAfter": real_after,
             "realMoved": real_before != real_after,
+            "focusRestored": restored,
         }
 
     def do_click(tx, ty, button, double, duration_ms=None, wid=None):
         # REGRA DO DONO: nunca mover o cursor real — clique sintético (XSendEvent)
         # na janela sob a seta virtual, após o glide desenhado até o alvo.
         real_before = real_pointer()
+        prev_focus = focus_id()
         ms = glide(tx, ty, duration_ms)
         hit = find_by_id(int(wid, 16)) if wid else None
         target, ox, oy = hit if hit else find_target(tx, ty)
         set_shape(shape_for(tx, ty))
-        place(pos[0], pos[1])
+        place(pos[0], pos[1]) if not covered(pos[0], pos[1]) else park()
         reps = 2 if double else 1
         for k in range(reps):
             send_button(target, ox, oy, tx, ty, button, True)
@@ -581,6 +694,7 @@ def main():
             if k + 1 < reps:
                 time.sleep(0.15)
         pulse(tx, ty)
+        restored = restore_focus(prev_focus, target)
         real_after = real_pointer()
         return {
             "method": "xsend-overlay-click",
@@ -589,11 +703,23 @@ def main():
             "realBefore": real_before,
             "realAfter": real_after,
             "realMoved": real_before != real_after,
+            "focusRestored": restored,
         }
 
     def respond(obj):
         sys.stdout.write(json.dumps(obj) + "\n")
         sys.stdout.flush()
+
+    try:
+        win.map()
+        pulse_win.map()
+        disp.flush()
+        stack_below_active()
+        win.configure(x=-100, y=-100, width=W, height=H)
+        pulse_win.configure(x=-100, y=-100, width=64, height=64)
+        disp.flush()
+    except Exception:
+        pass
 
     # auto-hide: seta parada por >1,5s some sozinha (não fica por cima atrapalhando
     # quem está digitando); o watchdog só age com o loop principal bloqueado no stdin.
@@ -605,7 +731,7 @@ def main():
             time.sleep(0.4)
             if visible and time.time() - last_act[0] > 1.5:
                 try:
-                    win.unmap()
+                    win.configure(x=-100, y=-100, width=W, height=H)
                     visible = False
                     disp.flush()
                 except Exception:
@@ -645,7 +771,7 @@ def main():
                     }
                 )
             elif op == "hide":
-                win.unmap()
+                win.configure(x=-100, y=-100, width=W, height=H)
                 visible = False
                 disp.flush()
                 respond(

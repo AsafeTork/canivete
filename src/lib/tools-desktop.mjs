@@ -207,8 +207,11 @@ reg("cv_desktop", {
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["status", "windows", "apps", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll", "vcursor-hide", "close-window"], default: "status" },
+      action: { type: "string", enum: ["status", "windows", "apps", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll", "vcursor-hide", "close-window", "open-app"], default: "status" },
       onlyRunning: { type: "boolean", description: "apps: listar só os que já têm janela aberta" },
+      command: { type: "string", description: "open-app: binário a abrir (spawn direto, sem shell)" },
+      args: { type: "array", items: { type: "string" }, description: "open-app: argumentos do comando" },
+      minimize: { type: "boolean", default: true, description: "open-app: minimizar a janela nova e devolver o foco à anterior (default true)" },
       durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
       wid: { type: "string", description: "snapshot: id da janela (0x...) p/ capturar SÓ ela, mesmo sobreposta" },
       focus: { type: "boolean", description: "type/key com window: true ativa a janela antes (rouba foco, opt-in); default false digita em segundo plano sem focar" },
@@ -383,6 +386,47 @@ reg("cv_desktop", {
         }
         return devOut({ summary: gone ? `janela "${a.window}" fechada via WM_DELETE (sem tocar no cursor)` : `WM_DELETE enviado p/ "${a.window}" mas a janela segue aberta (diálogo de confirmação?) — feche pelo diálogo, não pelo cursor real`, data: { action, window: a.window, closed: gone }, telemetry: { execution_time_ms: Date.now() - t0 } });
       }
+      if (action === "open-app") {
+        // Janela nova nasce na frente por padrão (X11): o melhor possível é abrir,
+        // minimizar no primeiro poll e devolver o foco à janela anterior na mesma
+        // operação — flash de ~1 frame em vez de janela plantada na frente.
+        if (s.session !== "x11") return fail(`open-app exige X11 (sessão ${s.session})`);
+        const cmd = String(a.command || "").trim();
+        if (!cmd || /[;&|$`<>\\]/.test(cmd)) return fail("open-app exige command sem metacaracteres de shell (spawn direto, sem shell)");
+        const rawArgs = Array.isArray(a.args) ? a.args.map(String).slice(0, 20) : [];
+        const isChrome = /chrom(e|ium)/i.test(cmd);
+        const finalArgs = isChrome && !rawArgs.includes("--start-minimized") ? ["--start-minimized", ...rawArgs] : rawArgs;
+        const prevActive = await activeWindow(s);
+        let prevId = null;
+        try { const pr = await exec("xdotool", ["getactivewindow"], { timeout: 4000, env: xenv(s) }); prevId = (pr.so || "").trim() || null; } catch {}
+        let pid = null;
+        try {
+          const ch = spawn(cmd, finalArgs, { detached: true, stdio: "ignore", env: { ...process.env, ...xenv(s) } });
+          ch.once("error", () => {});
+          ch.unref();
+          pid = ch.pid;
+        } catch (e) { return fail(`open-app falhou ao iniciar "${cmd}": ${e.message}`); }
+        let wid = null;
+        const dl = Date.now() + 6000;
+        while (Date.now() < dl && !wid) {
+          try {
+            const r = await exec("xdotool", ["search", "--pid", String(pid)], { timeout: 3000, env: xenv(s) });
+            wid = (r.so || "").trim().split("\n")[0] || null;
+          } catch {}
+          if (!wid) await new Promise((res) => setTimeout(res, 50));
+        }
+        let minimized = false;
+        if (wid && a.minimize !== false) {
+          try { const r = await exec("wmctrl", ["-i", "-b", "add,hidden", "-r", wid], { timeout: 4000, env: xenv(s) }); minimized = r.code === 0; } catch {}
+        }
+        if (prevId) { try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {} }
+        const active = await activeWindow(s);
+        return devOut({
+          summary: `app aberto em segundo plano: ${cmd} pid=${pid}${wid ? ` janela=${wid}` : " (janela ainda não mapeou)"}${minimized ? " minimizada" : ""} — ativa continua: ${active || prevActive || "?"} (flash inevitável do 1º frame; reuso de janela aberta dispensa abrir)`,
+          data: { action, pid, wid, minimized, activeWindow: active, command: cmd },
+          telemetry: { execution_time_ms: Date.now() - t0 },
+        });
+      }
       if (action.startsWith("vcursor-")) {
         if (s.session !== "x11") return fail(`cursor virtual exige X11 (sessão ${s.session}); em Wayland o cursor é do compositor`, { capabilities: s.caps });
         const dur = Number.isFinite(Number(a.durationMs)) && a.durationMs !== undefined ? Math.min(Math.max(Math.round(Number(a.durationMs)), 0), 3000) : undefined;
@@ -400,36 +444,43 @@ reg("cv_desktop", {
           if (!r.ok) return fail(`cursor virtual não deslizou: ${r.error || "?"}`);
           return devOut({ summary: `cursor virtual deslizou suave p/ (${vx},${vy}) em ${r.durationMs}ms — seu cursor real segue em (${r.real.x},${r.real.y}), parado`, data: { action, pos: r.pos, durationMs: r.durationMs, real: r.real }, telemetry: { execution_time_ms: Date.now() - t0 } });
         }
+        // wid explícito (ou via window:) endereça o evento na JANELA ESCOLHIDA mesmo
+        // coberta por outra — é o "trabalhar atrás da janela do dono" sem focar nada.
+        let wid = a.wid && /^0x[0-9a-fA-F]+$/.test(String(a.wid)) ? String(a.wid) : null;
+        if (!wid && a.window && ["vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll"].includes(action)) {
+          wid = await findWindowIdWait(s, a.window, 3000);
+          if (!wid) return fail(`janela "${a.window}" não encontrada em 3s — evento não enviado`, { window: a.window });
+        }
         if (action === "vcursor-drag" || action === "vcursor-scroll") {
           if (action === "vcursor-drag") {
             const x2 = Math.round(Number(a.x2)), y2 = Math.round(Number(a.y2));
             if (!Number.isFinite(x2) || !Number.isFinite(y2) || !inBounds(geo, x2, y2)) return fail(`drag exige x2/y2 dentro do display (x2=${a.x2}, y2=${a.y2})`);
             const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
-            const r = await vcCall(s, { cmd: "drag", x: vx, y: vy, x2, y2, button: btn, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+            const r = await vcCall(s, { cmd: "drag", x: vx, y: vy, x2, y2, button: btn, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
             if (!r.ok) return fail(`drag virtual falhou: ${r.error || "?"}`);
-            return devOut({ summary: `drag sintético (${vx},${vy})→(${x2},${y2}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved }, telemetry: { execution_time_ms: Date.now() - t0 } });
+            return devOut({ summary: `drag sintético (${vx},${vy})→(${x2},${y2}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved, focusRestored: !!r.focusRestored }, telemetry: { execution_time_ms: Date.now() - t0 } });
           }
           const dy = Math.round(Number(a.dy) || -3);
-          const r = await vcCall(s, { cmd: "scroll", x: vx, y: vy, dy, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+          const r = await vcCall(s, { cmd: "scroll", x: vx, y: vy, dy, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
           if (!r.ok) return fail(`scroll virtual falhou: ${r.error || "?"}`);
-          return devOut({ summary: `scroll sintético ${r.clicks}× (botão ${r.button}) em (${vx},${vy}) na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, clicks: r.clicks, button: r.button, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved }, telemetry: { execution_time_ms: Date.now() - t0 } });
+          return devOut({ summary: `scroll sintético ${r.clicks}× (botão ${r.button}) em (${vx},${vy}) na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, clicks: r.clicks, button: r.button, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved, focusRestored: !!r.focusRestored }, telemetry: { execution_time_ms: Date.now() - t0 } });
         }
         if (action === "vcursor-hover") {
           const dwell = a.dwellMs === undefined ? 900 : Math.min(Math.max(Math.round(Number(a.dwellMs) || 0), 0), 5000);
-          const r = await vcCall(s, { cmd: "hover", x: vx, y: vy, dwellMs: dwell, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+          const r = await vcCall(s, { cmd: "hover", x: vx, y: vy, dwellMs: dwell, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
           if (!r.ok) return fail(`hover virtual falhou: ${r.error || "?"}`);
           return devOut({
             summary: `hover sintético em (${vx},${vy}) por ${r.dwellMs}ms (glide ${r.durationMs}ms, janela "${(r.target && r.target.title) || "?"}") — Enter+Motion repetido durante a pausa e Leave no fim (sequência de hover real); cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`,
-            data: { action, pos: r.pos, durationMs: r.durationMs, dwellMs: r.dwellMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
+            data: { action, pos: r.pos, durationMs: r.durationMs, dwellMs: r.dwellMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved, focusRestored: !!r.focusRestored },
             telemetry: { execution_time_ms: Date.now() - t0 },
           });
         }
         const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
-        const r = await vcCall(s, { cmd: "click", x: vx, y: vy, button: btn, double: !!a.double, ...(dur !== undefined ? { durationMs: dur } : {}) });
+        const r = await vcCall(s, { cmd: "click", x: vx, y: vy, button: btn, double: !!a.double, ...(wid ? { wid } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) });
         if (!r.ok) return fail(`clique virtual falhou: ${r.error || "?"}`);
         return devOut({
           summary: `clique sintético em (${vx},${vy}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — seu cursor real intocado (${r.realBefore.x},${r.realBefore.y} → ${r.realAfter.x},${r.realAfter.y})`,
-          data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
+          data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved, focusRestored: !!r.focusRestored },
           telemetry: { execution_time_ms: Date.now() - t0 },
         });
       }

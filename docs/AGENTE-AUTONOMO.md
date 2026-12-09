@@ -87,7 +87,13 @@ e o drag sintético **não** selecionou texto no VTE; nesses casos para-se e avi
 jamais se toma o cursor real. `vcursor-hover {x,y,dwellMs}` estaciona a seta no
 alvo repetindo Enter/Motion durante a pausa e Leave no fim; `vcursor-drag` e
 `vcursor-scroll` fazem press+motion mascarado e Button4/5 sintéticos;
-`vcursor-hide` recolhe a seta. Teclado com foco garantido: `type`/`key` aceitam
+`vcursor-hide` recolhe a seta. A seta/pulso ficam **abaixo da janela ativa do dono
+na pilha e nunca são desenhados sobre ela** (ponto coberto pela janela dele =
+seta estacionada fora da tela até sair da área dela) — ele só as vê em área exposta
+ou minimizando a própria janela; e somem sozinhas após 1,5s paradas.
+`open-app {command,args}` abre app minimizado devolvendo o foco anterior (janela
+nova nasce na frente por padrão — o flash do primeiro frame é inevitável no X11,
+minimizar+refocar logo em seguida é a mitigação). Teclado com foco garantido: `type`/`key` aceitam
 `window:"trecho do título"` (uma invocação `windowactivate --sync` + digitação,
 multilinha com `Return` explícito entre linhas e delay 2ms — o `type` cru perdia
 os `\n` e custava 12ms/char) e abortam sem digitar se a janela não existir.
