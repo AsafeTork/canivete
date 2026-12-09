@@ -132,6 +132,31 @@ async function findWindowIdWait(s, needle, timeoutMs = 6000) {
     await new Promise((r) => setTimeout(r, 400));
   }
 }
+// Janela ATIVA do dono (id numérico normalizado): alvo nela só com allowActive
+// explícito — por padrão janela pré-existente não perde foco nem é sobreposta.
+async function activeWindowId(s) {
+  if (s.session !== "x11") return null;
+  try {
+    const r = await exec("xdotool", ["getactivewindow"], { timeout: 4000, env: xenv(s) });
+    const raw = (r.so || "").trim();
+    if (!raw) return null;
+    const n = raw.startsWith("0x") ? parseInt(raw, 16) : parseInt(raw, 10);
+    return Number.isFinite(n) ? String(n) : null;
+  } catch { return null; }
+}
+// Janela principal do dono: a ativa na 1ª chamada de desktop da sessão do daemon
+// (recapturada quando um activate a torna ativa). Alvo nela só com allowActive —
+// mesmo se o foco tiver mudado de janela no meio do caminho.
+let ownerMainId = null;
+async function isProtectedWin(s, wid) {
+  if (!wid) return false;
+  const n = String(parseInt(wid, 16));
+  if (ownerMainId && n === ownerMainId) return true;
+  const actId = await activeWindowId(s);
+  return !!actId && n === actId;
+}
+const activeGuardMsg = (wid) => `alvo é a janela principal/ativa do dono (${wid}) — mexer nela só com allowActive:true e pedido explícito do dono nesta ação; por padrão janela pré-existente não perde foco nem é sobreposta`;
+
 async function findWindowId(s, needle) {
   if (s.session !== "x11" || !needle) return null;
   const r = await exec("wmctrl", ["-l"], { timeout: 8000, env: xenv(s) });
@@ -215,6 +240,7 @@ reg("cv_desktop", {
       durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
       wid: { type: "string", description: "snapshot: id da janela (0x...) p/ capturar SÓ ela, mesmo sobreposta" },
       focus: { type: "boolean", description: "type/key com window: true ativa a janela antes (rouba foco, opt-in); default false digita em segundo plano sem focar" },
+      allowActive: { type: "boolean", description: "permite mexer na janela ATIVA do dono (alvo dela só com pedido explícito dele nesta ação); sem isto a tool recusa" },
       show: { type: "boolean", default: false, description: "vcursor-*: true mostra a seta virtual deslizando (só quando o dono quer ver); default false = silencioso, seta nunca aparece" },
       dwellMs: { type: "number", description: "vcursor-hover: pausa no alvo p/ apps reagirem ao hover (default 900, máx 5000)" },
       style: { type: "string", enum: ["ease", "linear"], description: "vcursor-move*: ease cúbica do navegador (default) ou linear contínuo" },
@@ -237,6 +263,7 @@ reg("cv_desktop", {
     const t0 = Date.now();
     const action = a.action || "status";
     const s = sessionInfo(action === "status"); // status re-sonda; o resto usa cache (era ~300ms/call)
+    if (s.session === "x11" && !ownerMainId) { try { ownerMainId = await activeWindowId(s); } catch {} }
     const fail = (summary, data = {}) => devOut({ status: "error", summary, data: { action, session: s.session, ...data }, telemetry: { execution_time_ms: Date.now() - t0 } });
     try {
       if (action === "status") {
@@ -366,6 +393,7 @@ reg("cv_desktop", {
         const r = await exec("wmctrl", ["-a", String(a.window)], { timeout: 8000, env: xenv(s) });
         if (r.code !== 0) return fail(`janela "${a.window}" não ativada (sem match ou wmctrl falhou)`);
         const active = await activeWindow(s);
+        try { const nid = await activeWindowId(s); if (nid) ownerMainId = nid; } catch {}
         return devOut({ summary: `janela ativada: ${active || a.window}`, data: { action, activeWindow: active }, telemetry: { execution_time_ms: Date.now() - t0 } });
       }
       if (action === "close-window") {
@@ -452,6 +480,9 @@ reg("cv_desktop", {
           wid = await findWindowIdWait(s, a.window, 3000);
           if (!wid) return fail(`janela "${a.window}" não encontrada em 3s — evento não enviado`, { window: a.window });
         }
+        if (wid && !a.allowActive && ["vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll"].includes(action)) {
+          if (await isProtectedWin(s, wid)) return fail(activeGuardMsg(wid), { wid, protectedWindow: ownerMainId });
+        }
         if (action === "vcursor-drag" || action === "vcursor-scroll") {
           if (action === "vcursor-drag") {
             const x2 = Math.round(Number(a.x2)), y2 = Math.round(Number(a.y2));
@@ -524,6 +555,10 @@ reg("cv_desktop", {
           if (a.window) {
             wid = await findWindowIdWait(s, a.window);
             if (!wid) return fail(`janela "${a.window}" não encontrada em 6s — type abortado (nada digitado)`, { window: a.window });
+            if (!a.allowActive) {
+              if (await isProtectedWin(s, wid)) return fail(activeGuardMsg(wid), { window: a.window, protectedWindow: ownerMainId });
+              if (a.focus) return fail("focus:true exige allowActive:true (pedido explícito do dono p/ mexer na janela alvo)", { window: a.window });
+            }
             // SEM focus:true, digita em segundo plano (--window): a janela do dono
             // continua ativa e nada é sobreposto/roubado. focus:true é a exceção opt-in.
             if (a.focus) parts.push(`xdotool windowactivate --sync ${wid}`);
@@ -548,6 +583,10 @@ reg("cv_desktop", {
           if (a.window) {
             kwid = await findWindowIdWait(s, a.window);
             if (!kwid) return fail(`janela "${a.window}" não encontrada em 6s — key abortada (nada pressionado)`, { window: a.window });
+            if (!a.allowActive) {
+              if (await isProtectedWin(s, kwid)) return fail(activeGuardMsg(kwid), { window: a.window, protectedWindow: ownerMainId });
+              if (a.focus) return fail("focus:true exige allowActive:true (pedido explícito do dono p/ mexer na janela alvo)", { window: a.window });
+            }
             if (a.focus) chain.push("windowactivate", "--sync", kwid);
           }
           chain.push("key", ...(kwid && !a.focus ? ["--window", kwid] : []), "--clearmodifiers", String(a.key));

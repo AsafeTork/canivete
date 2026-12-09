@@ -115,7 +115,10 @@ Reuso primeiro, sempre na tela real visível: janela nova nasce na frente por pa
 (abre cobrindo a sua), então o agente deve **reutilizar as janelas já abertas** —
 `cv_desktop {action:"apps"}` lista os apps instalados marcando quais já têm janela
 aberta (`onlyRunning:true` filtra) — e só abrir janela nova quando realmente precisar.
-Ativar/focar janela alguma é proibido por padrão (nem `activate`, nem `focus:true`) — só com pedido explícito do dono naquela ação; e abrir janela nova já a traz pra frente, então ela também não se ativa sem esse pedido. Digitar em janela de fundo (`type`/`key` com `window:` e sem `focus:true`) usa
+Ativar/focar janela alguma é proibido por padrão (nem `activate`, nem `focus:true`) — só com pedido explícito do dono naquela ação; e abrir janela nova já a traz pra frente, então ela também não se ativa sem esse pedido. Alvo = janela principal do dono (a ativa no início da sessão do daemon, rastreada
+por id mesmo se o foco mudar) é **recusado** em clique/hover/drag/scroll/type/key
+sem `allowActive:true` — sobreposição só proposital, com pedido explícito dele.
+Digitar em janela de fundo (`type`/`key` com `window:` e sem `focus:true`) usa
 `xdotool --window` (XSendEvent): funciona em apps que aceitam evento sintético e é
 ignorado onde o toolkit exige foco real (medido: GtkSourceView do Mousepad não
 inseriu) — nesses casos o agente avisa em vez de roubar o foco; `focus:true` é o
