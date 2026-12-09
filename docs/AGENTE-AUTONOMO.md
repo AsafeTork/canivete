@@ -75,12 +75,13 @@ ffmpeg p/ `width` (default 1280) em JPEG — devolve arquivo, bytes e `ms` medid
 O `screenshot` continua sendo o PNG tela-cheia sem escala.
 Cursor virtual (`vcursor-*`, helper `scripts/desktop-cursor.py`, X11): seta lime
 **mesmo desenho** do cursor do navegador (`#c2ff3d`, contorno preto) deslizando com
-ease cúbica como prévia. O **clique** usa o cursor real via XTest — glide suave até o
-alvo (hover/enter de verdade), botão, anel de pulso lime no ponto, e warp de volta
-exata à posição que o dono tinha deixado; a seta desenhada sozinha não tem essa
-significância (apps ignoram hover sintético). `vcursor-hover {x,y,dwellMs}` faz o
-mesmo glide e **estaciona** o cursor real no alvo (os elementos reagem: cor,
-underline, tooltip) antes de voltar; `vcursor-hide` recolhe a seta.
+ease cúbica. **REGRA DO DONO (absoluta): nunca mover o cursor real, nem
+temporariamente** — o helper não tem nenhum caminho XTest/warp; clique e hover são
+sintéticos (`XSendEvent` Button/MotionNotify na janela sob a seta + anel de pulso).
+Limitação assumida: app que ignora evento sintético não reage ao hover/clique
+virtual — nesse caso para-se e avisa, jamais se toma o cursor real.
+`vcursor-hover {x,y,dwellMs}` estaciona a seta no alvo repetindo MotionNotify
+durante a pausa; `vcursor-hide` recolhe a seta.
 Medição do ciclo ver→clica→ver→clica: **763ms** (ver ~87ms, clica ~294ms com glide
 220ms) depois que o `sessionInfo` passou a cachear a sondagem de binários — antes
 era 4,44s porque cada chamada sondava 7 binários via bash.

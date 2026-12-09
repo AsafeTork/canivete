@@ -12,7 +12,7 @@ from Xlib import X
 from Xlib.display import Display
 from Xlib.protocol import event as xevent
 from Xlib.protocol.structs import Rectangle
-from Xlib.ext import shape, xtest
+from Xlib.ext import shape
 
 # Mesmo desenho do cursor do navegador (extension/content.js ubShowCursor):
 # seta SVG 34px, fill #c2ff3d, stroke #0b0b0b, glide cubic-bezier(.2,.8,.2,1).
@@ -118,48 +118,6 @@ def main():
             x=int(x) - TIP[0], y=int(y) - TIP[1], width=W, height=H, stack_mode=X.Above
         )
         disp.flush()
-
-    # Glide/clique com o cursor REAL via XTest: os apps veem motion/enter/button de
-    # verdade (hover, foco, drag) — a seta desenhada sozinha não tem essa significância.
-    try:
-        XT_OPCODE = disp.query_extension(xtest.extname).major_opcode
-    except Exception:
-        XT_OPCODE = 132
-
-    def fake_input(event_type, detail, x=0, y=0):
-        # requests crus vão no _BaseDisplay (o wrapper Display não tem send_request)
-        xtest.FakeInput(
-            display=getattr(disp, "display", disp),
-            opcode=XT_OPCODE,
-            event_type=event_type,
-            detail=detail,
-            time=X.CurrentTime,
-            root=root.id,
-            x=int(x),
-            y=int(y),
-        )
-        disp.flush()
-
-    def glide_real(tx, ty, duration_ms=None):
-        cur = real_pointer()
-        sx = cur["x"] if cur["x"] is not None else pos[0]
-        sy = cur["y"] if cur["y"] is not None else pos[1]
-        dist = math.hypot(tx - sx, ty - sy)
-        if duration_ms is None:
-            duration_ms = max(180, min(900, 120 + dist * 0.35))
-        steps = max(1, int(duration_ms / 16))
-        for i in range(1, steps + 1):
-            t = i / steps
-            ease = 1 - (1 - t) ** 3
-            fake_input(
-                X.MotionNotify,
-                0,
-                round(sx + (tx - sx) * ease),
-                round(sy + (ty - sy) * ease),
-            )
-            if i < steps:
-                time.sleep(0.016)
-        return int(duration_ms)
 
     def show():
         nonlocal visible
@@ -305,35 +263,33 @@ def main():
         # máscara de botão durante o press (convenção X11); release solta a máscara
         return (0x100 << (button - 1)) if pressed else 0
 
+    def send_motion(target, ox, oy, x, y):
+        ev = xevent.MotionNotify(
+            detail=0, time=X.CurrentTime, root=root.id, window=target.id, child=0,
+            root_x=int(x), root_y=int(y), event_x=int(x - ox), event_y=int(y - oy),
+            state=0, same_screen=1,
+        )
+        disp.send_event(target, ev, propagate=False)
+        disp.flush()
+
     def do_hover(tx, ty, duration_ms=None, dwell_ms=900):
-        # hover de verdade: glide real até o alvo, PAUSA (apps reagem: cor/underline/
-        # tooltip), volta ao lugar do dono — a seta desenhada não gera esse efeito.
-        nonlocal visible
+        # REGRA DO DONO: NUNCA mover o cursor real — nem temporariamente. O hover aqui
+        # é sintético: MotionNotify repetido na janela sob a seta durante a pausa.
+        # App que ignora evento sintético não reage (limitação assumida,cursor intacto).
         real_before = real_pointer()
+        ms = glide(tx, ty, duration_ms)
         target, ox, oy = find_target(tx, ty)
-        try:
-            win.unmap()
-            visible = False
-            disp.flush()
-        except Exception:
-            pass
         dwell = max(0, min(int(dwell_ms or 0), 5000))
-        try:
-            ms = glide_real(tx, ty, duration_ms)
-            if dwell:
-                time.sleep(dwell / 1000.0)
-        finally:
-            if real_before["x"] is not None:
-                try:
-                    root.warp_pointer(real_before["x"], real_before["y"])
-                    disp.flush()
-                except Exception:
-                    pass
-            pos[0], pos[1] = int(tx), int(ty)
-            show()
+        end = time.time() + dwell / 1000.0
+        while True:
+            send_motion(target, ox, oy, tx, ty)
+            left = end - time.time()
+            if left <= 0:
+                break
+            time.sleep(min(0.3, left))
         real_after = real_pointer()
         return {
-            "method": "xtest-glide-hover-restore",
+            "method": "xsend-motion-hover",
             "durationMs": ms,
             "dwellMs": dwell,
             "target": {"id": hex(target.id), "title": win_title(target)},
@@ -343,40 +299,22 @@ def main():
         }
 
     def do_click(tx, ty, button, double, duration_ms=None):
-        nonlocal visible
+        # REGRA DO DONO: nunca mover o cursor real — clique sintético (XSendEvent)
+        # na janela sob a seta virtual, após o glide desenhado até o alvo.
         real_before = real_pointer()
+        ms = glide(tx, ty, duration_ms)
         target, ox, oy = find_target(tx, ty)
-        # durante o glide real, esconde a seta desenhada (sem cursor duplicado na tela)
-        try:
-            win.unmap()
-            visible = False
-            disp.flush()
-        except Exception:
-            pass
-        ms = 0
-        try:
-            ms = glide_real(tx, ty, duration_ms)
-            reps = 2 if double else 1
-            for k in range(reps):
-                fake_input(X.ButtonPress, button)
-                time.sleep(0.06)
-                fake_input(X.ButtonRelease, button)
-                if k + 1 < reps:
-                    time.sleep(0.15)
-            pulse(tx, ty)
-        finally:
-            # devolve o cursor real exatamente ao lugar onde o dono o deixou (mesmo em erro)
-            if real_before["x"] is not None:
-                try:
-                    root.warp_pointer(real_before["x"], real_before["y"])
-                    disp.flush()
-                except Exception:
-                    pass
-            pos[0], pos[1] = int(tx), int(ty)
-            show()
+        reps = 2 if double else 1
+        for k in range(reps):
+            send_button(target, ox, oy, tx, ty, button, True)
+            time.sleep(0.06)
+            send_button(target, ox, oy, tx, ty, button, False)
+            if k + 1 < reps:
+                time.sleep(0.15)
+        pulse(tx, ty)
         real_after = real_pointer()
         return {
-            "method": "xtest-glide-click-restore",
+            "method": "xsend-overlay-click",
             "durationMs": ms,
             "target": {"id": hex(target.id), "title": win_title(target)},
             "realBefore": real_before,

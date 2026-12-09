@@ -277,7 +277,7 @@ reg("cv_desktop", {
           const r = await vcCall(s, { cmd: "hover", x: vx, y: vy, dwellMs: dwell, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
           if (!r.ok) return fail(`hover virtual falhou: ${r.error || "?"}`);
           return devOut({
-            summary: `hover real em (${vx},${vy}) por ${r.dwellMs}ms (glide ${r.durationMs}ms, janela "${(r.target && r.target.title) || "?"}") — apps reagiram ao mouse parado; cursor real voltou p/ (${r.realAfter.x},${r.realAfter.y})`,
+            summary: `hover sintético em (${vx},${vy}) por ${r.dwellMs}ms (glide ${r.durationMs}ms, janela "${(r.target && r.target.title) || "?"}") — MotionNotify repetido na janela sob a seta; seu cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`,
             data: { action, pos: r.pos, durationMs: r.durationMs, dwellMs: r.dwellMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
             telemetry: { execution_time_ms: Date.now() - t0 },
           });
@@ -286,7 +286,7 @@ reg("cv_desktop", {
         const r = await vcCall(s, { cmd: "click", x: vx, y: vy, button: btn, double: !!a.double, ...(dur !== undefined ? { durationMs: dur } : {}) });
         if (!r.ok) return fail(`clique virtual falhou: ${r.error || "?"}`);
         return devOut({
-          summary: `clique em (${vx},${vy}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — cursor real deslizou, clicou e voltou p/ (${r.realAfter.x},${r.realAfter.y})`,
+          summary: `clique sintético em (${vx},${vy}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — seu cursor real intocado (${r.realBefore.x},${r.realBefore.y} → ${r.realAfter.x},${r.realAfter.y})`,
           data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
           telemetry: { execution_time_ms: Date.now() - t0 },
         });
