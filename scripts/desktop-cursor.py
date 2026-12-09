@@ -19,6 +19,11 @@ from Xlib.ext import shape
 W, H = 40, 40  # janela maior que a seta (34) p/ o halo caber sem clipar em fragmentos
 TIP = (5, 3)  # ponta da seta dentro da janela (o clique mira aqui)
 ARROW = [(5, 3), (5, 25), (12, 19), (16, 27), (20, 26), (16, 18), (23, 18)]
+IBEAM = [(12, 2), (22, 2), (22, 6), (19, 6), (19, 28), (22, 28), (22, 32), (12, 32), (12, 28), (15, 28), (15, 6), (12, 6)]
+RESIZE_H = [(2, 17), (10, 10), (10, 15), (24, 15), (24, 10), (32, 17), (24, 24), (24, 19), (10, 19), (10, 24)]
+RESIZE_V = [(17, 2), (10, 10), (15, 10), (15, 24), (10, 24), (17, 32), (24, 24), (19, 24), (19, 10), (24, 10)]
+SHAPE_POLYS = {"arrow": ARROW, "ibeam": IBEAM, "resize_h": RESIZE_H, "resize_v": RESIZE_V}
+SHAPE_TIPS = {"arrow": (5, 3), "ibeam": (17, 17), "resize_h": (17, 17), "resize_v": (17, 17)}
 LIME = (0xC2, 0xFF, 0x3D)
 LIME_DIM = (0x7F, 0xB3, 0x12)
 
@@ -53,15 +58,21 @@ def main():
             for x, y in ARROW
         ]
 
-    # silhueta = a própria seta (halo escalado virava cacos verdes separados pelo contorno)
-    mask_pm = root.create_pixmap(W, H, 1)
-    mgc = mask_pm.create_gc(foreground=1)
-    mask_pm.fill_poly(mgc, 1, X.CoordModeOrigin, ARROW)  # 1 = Nonconvex
-    color_pm = root.create_pixmap(W, H, screen.root_depth)
-    gc_lime = color_pm.create_gc(foreground=lime_px, background=black)
-    color_pm.fill_poly(gc_lime, 1, X.CoordModeOrigin, ARROW)
-    gc_out = color_pm.create_gc(foreground=black, background=lime_px, line_width=2)
-    color_pm.poly_line(gc_out, X.CoordModeOrigin, ARROW + [ARROW[0]])
+    # um par (cor+silhueta) por forma de cursor — como o cursor real, que muda por contexto
+    shape_pms = {}
+    for sname, pts in SHAPE_POLYS.items():
+        mpm = root.create_pixmap(W, H, 1)
+        mgc = mpm.create_gc(foreground=1)
+        mpm.fill_poly(mgc, 1, X.CoordModeOrigin, pts)
+        cpm = root.create_pixmap(W, H, screen.root_depth)
+        gc_lime = cpm.create_gc(foreground=lime_px, background=black)
+        cpm.fill_poly(gc_lime, 1, X.CoordModeOrigin, pts)
+        gc_out = cpm.create_gc(foreground=black, background=lime_px, line_width=2)
+        cpm.poly_line(gc_out, X.CoordModeOrigin, pts + [pts[0]])
+        shape_pms[sname] = (cpm, mpm)
+    color_pm, mask_pm = shape_pms["arrow"]
+    cur_shape = ["arrow"]
+    cur_tip = [TIP]
 
     geo = root.get_geometry()
     pos = [geo.width // 2, geo.height // 2]
@@ -115,9 +126,49 @@ def main():
 
     def place(x, y):
         win.configure(
-            x=int(x) - TIP[0], y=int(y) - TIP[1], width=W, height=H, stack_mode=X.Above
+            x=int(x) - cur_tip[0][0], y=int(y) - cur_tip[0][1], width=W, height=H, stack_mode=X.Above
         )
         disp.flush()
+
+    def set_shape(name):
+        if name == cur_shape[0] or name not in shape_pms:
+            return
+        cpm, mpm = shape_pms[name]
+        try:
+            win.change_attributes(background_pixmap=cpm)
+            win.shape_mask(shape.SO.Set, shape.SK.Bounding, 0, 0, mpm)
+            win.clear_area(0, 0, W, H, False)
+        except Exception:
+            pass
+        cur_shape[0] = name
+        cur_tip[0] = SHAPE_TIPS[name]
+        disp.flush()
+
+    def shape_for(x, y):
+        # heurística do cursor real: borda=resize, texto de terminal=I-beam, resto=seta
+        try:
+            target, ox, oy = find_target(x, y)
+            g = target.get_geometry()
+            ex, ey = x - ox, y - oy
+            m = 8
+            if ey < m or ey >= g.height - m:
+                if not (ex < m or ex >= g.width - m):
+                    return "resize_v"
+            if ex < m or ex >= g.width - m:
+                if not (ey < m or ey >= g.height - m):
+                    return "resize_h"
+            if ey < 28:
+                return "arrow"  # barra de título/botões: cursor real aqui é seta
+            try:
+                cls = " ".join(target.get_wm_class() or []).lower()
+            except Exception:
+                cls = ""
+            ttl = win_title(target).lower()
+            if "terminal" in cls or "terminal" in ttl or "vte" in cls:
+                return "ibeam"
+        except Exception:
+            pass
+        return "arrow"
 
     def show():
         nonlocal visible
@@ -126,7 +177,7 @@ def main():
             visible = True
         place(pos[0], pos[1])
 
-    def glide(tx, ty, duration_ms=None):
+    def glide(tx, ty, duration_ms=None, style=None):
         sx, sy = pos
         dist = math.hypot(tx - sx, ty - sy)
         if duration_ms is None:
@@ -135,10 +186,13 @@ def main():
         show()
         for i in range(1, steps + 1):
             t = i / steps
-            ease = 1 - (1 - t) ** 3  # cubic-out, mesma família do glide do navegador
+            ease = t if style == "linear" else 1 - (1 - t) ** 3  # cubic-out = glide do navegador
             nx = round(sx + (tx - sx) * ease)
             ny = round(sy + (ty - sy) * ease)
             place(nx, ny)
+            if i % 6 == 0 or i == steps:
+                set_shape(shape_for(nx, ny))
+                place(nx, ny)
             if i < steps:
                 time.sleep(0.016)
         pos[0], pos[1] = int(tx), int(ty)
@@ -263,7 +317,7 @@ def main():
         # máscara de botão durante o press (convenção X11); release solta a máscara
         return (0x100 << (button - 1)) if pressed else 0
 
-    def send_motion(target, ox, oy, x, y):
+    def send_motion(target, ox, oy, x, y, state=0):
         ev = xevent.MotionNotify(
             detail=0, time=X.CurrentTime, root=root.id, window=target.id, child=0,
             root_x=int(x), root_y=int(y), event_x=int(x - ox), event_y=int(y - oy),
@@ -272,14 +326,28 @@ def main():
         disp.send_event(target, ev, propagate=False)
         disp.flush()
 
+    def send_crossing(target, ox, oy, x, y, enter):
+        cls = xevent.EnterNotify if enter else xevent.LeaveNotify
+        ev = cls(
+            detail=X.NotifyAncestor, time=X.CurrentTime, root=root.id, window=target.id,
+            child=0, root_x=int(x), root_y=int(y),
+            event_x=int(x - ox), event_y=int(y - oy), state=0,
+            mode=X.NotifyNormal, flags=1,
+        )
+        disp.send_event(target, ev, propagate=False)
+        disp.flush()
+
     def do_hover(tx, ty, duration_ms=None, dwell_ms=900):
-        # REGRA DO DONO: NUNCA mover o cursor real — nem temporariamente. O hover aqui
-        # é sintético: MotionNotify repetido na janela sob a seta durante a pausa.
-        # App que ignora evento sintético não reage (limitação assumida,cursor intacto).
+        # REGRA DO DONO: nunca mover o cursor real. Hover sintético completo:
+        # EnterNotify forjado + MotionNotify repetido na pausa + LeaveNotify no fim —
+        # é a sequência que faz widget mudar cor/tamanho como com o cursor real.
         real_before = real_pointer()
         ms = glide(tx, ty, duration_ms)
         target, ox, oy = find_target(tx, ty)
+        set_shape(shape_for(tx, ty))
+        place(pos[0], pos[1])
         dwell = max(0, min(int(dwell_ms or 0), 5000))
+        send_crossing(target, ox, oy, tx, ty, True)
         end = time.time() + dwell / 1000.0
         while True:
             send_motion(target, ox, oy, tx, ty)
@@ -287,11 +355,77 @@ def main():
             if left <= 0:
                 break
             time.sleep(min(0.3, left))
+        send_crossing(target, ox, oy, tx, ty, False)
         real_after = real_pointer()
         return {
-            "method": "xsend-motion-hover",
+            "method": "xsend-enter-motion-hover",
             "durationMs": ms,
             "dwellMs": dwell,
+            "target": {"id": hex(target.id), "title": win_title(target)},
+            "realBefore": real_before,
+            "realAfter": real_after,
+            "realMoved": real_before != real_after,
+        }
+
+    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None):
+        # drag sintético: press + MotionNotify com máscara do botão ao longo do trajeto
+        # + release (seleção/arraste em apps que aceitam XSendEvent). Real intocado.
+        real_before = real_pointer()
+        ms = glide(tx, ty, duration_ms)
+        set_shape(shape_for(tx, ty))
+        place(pos[0], pos[1])
+        target, ox, oy = find_target(tx, ty)
+        send_button(target, ox, oy, tx, ty, button, True)
+        time.sleep(0.08)
+        steps = 24
+        sx, sy = tx, ty
+        for i in range(1, steps + 1):
+            t = i / steps
+            ease = 1 - (1 - t) ** 3
+            nx = round(sx + (tx2 - sx) * ease)
+            ny = round(sy + (ty2 - sy) * ease)
+            place(nx, ny)
+            if i % 6 == 0 or i == steps:
+                set_shape(shape_for(nx, ny))
+                place(nx, ny)
+            tgt, tox, toy = find_target(nx, ny)
+            send_motion(tgt, tox, toy, nx, ny, state=(0x100 << (button - 1)))
+            if i < steps:
+                time.sleep(0.016)
+        pos[0], pos[1] = int(tx2), int(ty2)
+        tgt, tox, toy = find_target(tx2, ty2)
+        send_button(tgt, tox, toy, tx2, ty2, button, False)
+        pulse(tx2, ty2)
+        real_after = real_pointer()
+        return {
+            "method": "xsend-drag",
+            "durationMs": ms,
+            "target": {"id": hex(target.id), "title": win_title(target)},
+            "realBefore": real_before,
+            "realAfter": real_after,
+            "realMoved": real_before != real_after,
+        }
+
+    def do_scroll(tx, ty, dy, duration_ms=None):
+        # scroll sintético: Button4/5 repetidos na janela sob a seta
+        real_before = real_pointer()
+        ms = glide(tx, ty, duration_ms)
+        set_shape(shape_for(tx, ty))
+        place(pos[0], pos[1])
+        target, ox, oy = find_target(tx, ty)
+        btn = 4 if dy < 0 else 5
+        reps = max(1, min(abs(int(dy)), 50))
+        for _ in range(reps):
+            send_button(target, ox, oy, tx, ty, btn, True)
+            time.sleep(0.02)
+            send_button(target, ox, oy, tx, ty, btn, False)
+            time.sleep(0.02)
+        real_after = real_pointer()
+        return {
+            "method": "xsend-scroll",
+            "durationMs": ms,
+            "clicks": reps,
+            "button": btn,
             "target": {"id": hex(target.id), "title": win_title(target)},
             "realBefore": real_before,
             "realAfter": real_after,
@@ -304,6 +438,8 @@ def main():
         real_before = real_pointer()
         ms = glide(tx, ty, duration_ms)
         target, ox, oy = find_target(tx, ty)
+        set_shape(shape_for(tx, ty))
+        place(pos[0], pos[1])
         reps = 2 if double else 1
         for k in range(reps):
             send_button(target, ox, oy, tx, ty, button, True)
@@ -370,7 +506,7 @@ def main():
                 )
             elif op == "move":
                 tx, ty = int(cmd["x"]), int(cmd["y"])
-                ms = glide(tx, ty, cmd.get("durationMs"))
+                ms = glide(tx, ty, cmd.get("durationMs"), cmd.get("style"))
                 respond(
                     {
                         "ok": True,
@@ -391,6 +527,15 @@ def main():
                         **info,
                     }
                 )
+            elif op == "drag":
+                info = do_drag(
+                    int(cmd["x"]), int(cmd["y"]), int(cmd["x2"]), int(cmd["y2"]),
+                    int(cmd.get("button") or 1), cmd.get("durationMs"),
+                )
+                respond({"ok": True, "pos": {"x": pos[0], "y": pos[1]}, "visible": True, **info})
+            elif op == "scroll":
+                info = do_scroll(int(cmd["x"]), int(cmd["y"]), int(cmd.get("dy") or -3), cmd.get("durationMs"))
+                respond({"ok": True, "pos": {"x": pos[0], "y": pos[1]}, "visible": True, **info})
             elif op == "click":
                 tx, ty = int(cmd["x"]), int(cmd["y"])
                 info = do_click(

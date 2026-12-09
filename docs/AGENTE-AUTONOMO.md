@@ -78,10 +78,16 @@ Cursor virtual (`vcursor-*`, helper `scripts/desktop-cursor.py`, X11): seta lime
 ease cúbica. **REGRA DO DONO (absoluta): nunca mover o cursor real, nem
 temporariamente** — o helper não tem nenhum caminho XTest/warp; clique e hover são
 sintéticos (`XSendEvent` Button/MotionNotify na janela sob a seta + anel de pulso).
-Limitação assumida: app que ignora evento sintético não reage ao hover/clique
-virtual — nesse caso para-se e avisa, jamais se toma o cursor real.
-`vcursor-hover {x,y,dwellMs}` estaciona a seta no alvo repetindo MotionNotify
-durante a pausa; `vcursor-hide` recolhe a seta.
+A seta muda de forma por contexto como a real (I-beam no texto de terminal,
+setinhas resize nas bordas, seta na barra de título) e o glide tem estilo
+`ease` (curva do navegador) ou `linear`.
+Limitação assumida (medida): app que ignora evento sintético não reage — o hover
+forjado (Enter+Motion) **não** recoloriu painel/botão de fechar do xfwm4 nos testes
+e o drag sintético **não** selecionou texto no VTE; nesses casos para-se e avisa,
+jamais se toma o cursor real. `vcursor-hover {x,y,dwellMs}` estaciona a seta no
+alvo repetindo Enter/Motion durante a pausa e Leave no fim; `vcursor-drag` e
+`vcursor-scroll` fazem press+motion mascarado e Button4/5 sintéticos;
+`vcursor-hide` recolhe a seta.
 Medição do ciclo ver→clica→ver→clica: **763ms** (ver ~87ms, clica ~294ms com glide
 220ms) depois que o `sessionInfo` passou a cachear a sondagem de binários — antes
 era 4,44s porque cada chamada sondava 7 binários via bash.

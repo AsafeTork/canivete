@@ -134,13 +134,14 @@ async function listWindows(s) {
 }
 
 reg("cv_desktop", {
-  description: "Controla o PC inteiro do dono (X11/Wayland universal): status|windows|activate|screenshot|snapshot|click|move|drag|scroll|type|key|pointer|wait|vcursor-*. vcursor = 2º cursor virtual (desliza suave e clica via XSendEvent SEM mover o cursor real do dono). snapshot = captura otimizada (janela ou tela, escala+JPEG, ms medido); screenshot = PNG tela cheia. Clique valida coordenadas. Ex: {action:\"vcursor-click\",x:960,y:540}.",
+  description: "Controla o PC inteiro do dono (X11/Wayland universal): status|windows|activate|screenshot|snapshot|click|move|drag|scroll|type|key|pointer|wait|vcursor-*. vcursor = 2º cursor virtual: desliza suave, muda de forma por contexto (I-beam no texto, setinhas na borda, seta na barra) e clica/arrasta/rola/faz hover (Enter+Motion) via XSendEvent SEM mover o cursor real do dono. snapshot = captura otimizada (janela ou tela, escala+JPEG, ms medido); screenshot = PNG tela cheia. Clique valida coordenadas. Ex: {action:\"vcursor-click\",x:960,y:540}.",
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-hide"], default: "status" },
+      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll", "vcursor-hide"], default: "status" },
       durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
       dwellMs: { type: "number", description: "vcursor-hover: pausa no alvo p/ apps reagirem ao hover (default 900, máx 5000)" },
+      style: { type: "string", enum: ["ease", "linear"], description: "vcursor-move*: ease cúbica do navegador (default) ou linear contínuo" },
       width: { type: "number", description: "snapshot: largura alvo px (default 1280)" },
       format: { type: "string", enum: ["jpg", "png"], description: "snapshot: formato (default jpg)" },
       quality: { type: "number", description: "snapshot jpg: qualidade ffmpeg 1-31 menor=melhor (default 4)" },
@@ -268,16 +269,30 @@ reg("cv_desktop", {
         if (!Number.isFinite(vx) || !Number.isFinite(vy)) return fail(`${action} exige x e y`);
         if (!inBounds(geo, vx, vy)) return fail(`coordenada (${vx},${vy}) fora do display ${geo ? `${geo.width}x${geo.height}` : "?"}`);
         if (action === "vcursor-move") {
-          const r = await vcCall(s, { cmd: "move", x: vx, y: vy, ...(dur !== undefined ? { durationMs: dur } : {}) });
+          const r = await vcCall(s, { cmd: "move", x: vx, y: vy, ...(a.style ? { style: a.style } : {}), ...(dur !== undefined ? { durationMs: dur } : {}) });
           if (!r.ok) return fail(`cursor virtual não deslizou: ${r.error || "?"}`);
           return devOut({ summary: `cursor virtual deslizou suave p/ (${vx},${vy}) em ${r.durationMs}ms — seu cursor real segue em (${r.real.x},${r.real.y}), parado`, data: { action, pos: r.pos, durationMs: r.durationMs, real: r.real }, telemetry: { execution_time_ms: Date.now() - t0 } });
+        }
+        if (action === "vcursor-drag" || action === "vcursor-scroll") {
+          if (action === "vcursor-drag") {
+            const x2 = Math.round(Number(a.x2)), y2 = Math.round(Number(a.y2));
+            if (!Number.isFinite(x2) || !Number.isFinite(y2) || !inBounds(geo, x2, y2)) return fail(`drag exige x2/y2 dentro do display (x2=${a.x2}, y2=${a.y2})`);
+            const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
+            const r = await vcCall(s, { cmd: "drag", x: vx, y: vy, x2, y2, button: btn, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+            if (!r.ok) return fail(`drag virtual falhou: ${r.error || "?"}`);
+            return devOut({ summary: `drag sintético (${vx},${vy})→(${x2},${y2}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved }, telemetry: { execution_time_ms: Date.now() - t0 } });
+          }
+          const dy = Math.round(Number(a.dy) || -3);
+          const r = await vcCall(s, { cmd: "scroll", x: vx, y: vy, dy, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
+          if (!r.ok) return fail(`scroll virtual falhou: ${r.error || "?"}`);
+          return devOut({ summary: `scroll sintético ${r.clicks}× (botão ${r.button}) em (${vx},${vy}) na janela "${(r.target && r.target.title) || "?"} — cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`, data: { action, pos: r.pos, clicks: r.clicks, button: r.button, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved }, telemetry: { execution_time_ms: Date.now() - t0 } });
         }
         if (action === "vcursor-hover") {
           const dwell = a.dwellMs === undefined ? 900 : Math.min(Math.max(Math.round(Number(a.dwellMs) || 0), 0), 5000);
           const r = await vcCall(s, { cmd: "hover", x: vx, y: vy, dwellMs: dwell, ...(dur !== undefined ? { durationMs: dur } : {}) }, 30000);
           if (!r.ok) return fail(`hover virtual falhou: ${r.error || "?"}`);
           return devOut({
-            summary: `hover sintético em (${vx},${vy}) por ${r.dwellMs}ms (glide ${r.durationMs}ms, janela "${(r.target && r.target.title) || "?"}") — MotionNotify repetido na janela sob a seta; seu cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`,
+            summary: `hover sintético em (${vx},${vy}) por ${r.dwellMs}ms (glide ${r.durationMs}ms, janela "${(r.target && r.target.title) || "?"}") — Enter+Motion repetido durante a pausa e Leave no fim (sequência de hover real); cursor real intocado em (${r.realAfter.x},${r.realAfter.y})`,
             data: { action, pos: r.pos, durationMs: r.durationMs, dwellMs: r.dwellMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
             telemetry: { execution_time_ms: Date.now() - t0 },
           });
