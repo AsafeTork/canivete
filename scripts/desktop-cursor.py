@@ -331,7 +331,7 @@ def main():
         except Exception:
             pass
 
-    def glide(tx, ty, duration_ms=None, style=None, show_cursor=True):
+    def glide(tx, ty, duration_ms=None, style=None, show_cursor=False):
         sx, sy = pos
         dist = math.hypot(tx - sx, ty - sy)
         if duration_ms is None:
@@ -422,7 +422,7 @@ def main():
         disp.send_event(target, ev, propagate=False)
         disp.flush()
 
-    def pulse(cx, cy, show_cursor=True):
+    def pulse(cx, cy, show_cursor=False):
         if not show_cursor:
             return
         stack_below_active()
@@ -528,7 +528,7 @@ def main():
         disp.send_event(target, ev, propagate=False)
         disp.flush()
 
-    def do_hover(tx, ty, duration_ms=None, dwell_ms=900, wid=None, show_cursor=True):
+    def do_hover(tx, ty, duration_ms=None, dwell_ms=900, wid=None, show_cursor=False):
         # REGRA DO DONO: nunca mover o cursor real. Hover sintético completo:
         # EnterNotify forjado + MotionNotify repetido na pausa + LeaveNotify no fim —
         # é a sequência que faz widget mudar cor/tamanho como com o cursor real.
@@ -624,7 +624,7 @@ def main():
         walk(root, 0, 0)
         return found[0]
 
-    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None, wid=None, show_cursor=True):
+    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None, wid=None, show_cursor=False):
         # drag sintético: press + MotionNotify com máscara do botão ao longo do trajeto
         # + release (seleção/arraste em apps que aceitam XSendEvent). Real intocado.
         real_before = real_pointer()
@@ -676,7 +676,7 @@ def main():
             "focusRestored": restored,
         }
 
-    def do_scroll(tx, ty, dy, duration_ms=None, wid=None, show_cursor=True):
+    def do_scroll(tx, ty, dy, duration_ms=None, wid=None, show_cursor=False):
         # scroll sintético: Button4/5 repetidos na janela sob a seta
         real_before = real_pointer()
         prev_focus = focus_id()
@@ -706,7 +706,7 @@ def main():
             "focusRestored": restored,
         }
 
-    def do_click(tx, ty, button, double, duration_ms=None, wid=None, show_cursor=True):
+    def do_click(tx, ty, button, double, duration_ms=None, wid=None, show_cursor=False):
         # REGRA DO DONO: nunca mover o cursor real — clique sintético (XSendEvent)
         # na janela sob a seta virtual, após o glide desenhado até o alvo.
         real_before = real_pointer()
