@@ -207,7 +207,7 @@ export function installToolConsolidation() {
       { action: "screen", source: "cv_adb_screen" },
     ],
   });
-  addAlias({ name: "cv_android_connect", source: "cv_adb_connect", description: "Pareia/conecta ADB e salva o perfil Wi-Fi do Android." });
+  addAlias({ name: "cv_android_connect", source: "cv_adb_connect", description: "Pareia/conecta ADB por Wi-Fi e salva o perfil. action qr gera QR na tela do PC p/ escanear no celular (pareamento automático via mDNS); sem device, alarma o dono." });
   addAlias({ name: "cv_android_act", source: "cv_adb_act", description: "Age no Android conectado: toque, texto, teclas e operações de app." });
 
   addComposite({

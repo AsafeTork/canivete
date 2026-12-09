@@ -3,7 +3,7 @@
 // Se o backend da sessão não tiver binário, a tool falha claro com o que instalar —
 // nunca finge que clicou. Coordenadas validadas contra a geometria do display.
 import { spawnSync } from "node:child_process";
-import { readdirSync, readFileSync, existsSync } from "node:fs";
+import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { reg, devOut, exec } from "./ctx.mjs";
@@ -83,18 +83,21 @@ async function listWindows(s) {
 }
 
 reg("cv_desktop", {
-  description: "Controla o PC inteiro do dono (X11/Wayland universal): status|windows|activate|screenshot|click|move|drag|scroll|type|key|pointer|wait. Clique valida coordenadas no display; screenshot salva PNG local. Ex: {action:\"click\",x:400,y:300} {action:\"type\",text:\"olá\"} {action:\"key\",key:\"ctrl+s\"}.",
+  description: "Controla o PC inteiro do dono (X11/Wayland universal): status|windows|activate|screenshot|snapshot|click|move|drag|scroll|type|key|pointer|wait. snapshot = captura otimizada (janela ou tela, escala+JPEG, ms medido); screenshot = PNG tela cheia. Clique valida coordenadas. Ex: {action:\"snapshot\",width:1280} {action:\"click\",x:400,y:300}.",
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait"], default: "status" },
+      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait"], default: "status" },
+      width: { type: "number", description: "snapshot: largura alvo px (default 1280)" },
+      format: { type: "string", enum: ["jpg", "png"], description: "snapshot: formato (default jpg)" },
+      quality: { type: "number", description: "snapshot jpg: qualidade ffmpeg 1-31 menor=melhor (default 4)" },
+      window: { type: "string", description: "activate/snapshot: \"focused\" ou trecho do título da janela" },
       x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" },
       button: { type: "number", description: "1 esquerdo|2 meio|3 direito (click)" },
       double: { type: "boolean", description: "clique duplo (click)" },
       dy: { type: "number", description: "linhas de scroll (scroll; sinal = direção)" },
       text: { type: "string", description: "texto p/ type" },
       key: { type: "string", description: "tecla ou atalho xdotool (ex: Return, ctrl+s, alt+Tab)" },
-      window: { type: "string", description: "trecho do título p/ activate" },
       out: { type: "string", description: "arquivo do screenshot (default /tmp/canivete-desktop-<ts>.png)" },
       ms: { type: "number", description: "espera do wait (máx 10000)" },
     },
@@ -138,6 +141,58 @@ reg("cv_desktop", {
         else return fail(`screenshot indisponível nesta sessão (${s.session}) — instale scrot (X11) ou grim (Wayland)`, { capabilities: s.caps });
         if (r.code !== 0 || !existsSync(out)) return fail(`screenshot falhou: ${(r.se || r.error || "sem arquivo").trim().slice(0, 200)}`);
         return devOut({ summary: `screenshot do desktop (${s.session}) salvo`, data: { action, file: out }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      if (action === "snapshot") {
+        const started = Date.now();
+        const width = Math.min(Math.max(Math.round(Number(a.width) || 1280), 160), 3840);
+        const fmt = a.format === "png" ? "png" : "jpg";
+        const quality = Math.min(Math.max(Math.round(Number(a.quality) || 4), 1), 31);
+        const ts = Date.now().toString(36);
+        const rawPng = join(tmpdir(), `canivete-snap-raw-${ts}.png`);
+        const out = a.out ? String(a.out) : join(tmpdir(), `canivete-snap-${ts}.${fmt}`);
+        // Caminho rápido (medido: ~75ms vs ~420ms do PNG+ffmpeg): scrot já captura em
+        // JPEG e gera o thumbnail escalado num processo só. Vale p/ tela cheia em jpg.
+        if (s.session === "x11" && s.caps.scrot && fmt === "jpg" && !a.window) {
+          const geo0 = await geometry(s);
+          const pct = geo0 ? Math.min(100, Math.max(1, Math.round((width * 100) / geo0.width))) : 100;
+          const scrotQ = Math.min(98, Math.max(30, 100 - (quality - 1) * 3));
+          const args = ["-p", "-z", "--format", "jpg", "-q", String(scrotQ)];
+          if (pct < 100) args.push("-t", String(pct)); // scrot quer inteiro pelado ("67"), % quebra
+          args.push(out);
+          const r = await exec("scrot", args, { timeout: 20000, env: xenv(s) });
+          if (r.code === 0 && existsSync(out)) {
+            const final = pct < 100 ? out.replace(/\.jpg$/, "-thumb.jpg") : out;
+            if (existsSync(final)) {
+              const bytes = statSync(final).size;
+              const ms = Date.now() - started;
+              return devOut({ summary: `snapshot otimizado jpg ${width}px ${bytes}B em ${ms}ms (scrot direto c/ thumbnail) → ${final}`, data: { action, file: final, bytes, ms, width, format: fmt, session: s.session, optimized: "scrot-jpeg-thumb" }, telemetry: { execution_time_ms: Date.now() - t0 } });
+            }
+          }
+        }
+        let shot = null;
+        if (s.session === "x11" && s.caps.scrot) {
+          const baseArgs = [];
+          if (a.window === "focused") baseArgs.push("-u");
+          else if (a.window) {
+            const wins = await listWindows(s);
+            const hit = wins.find((w) => String(w.title || "").toLowerCase().includes(String(a.window).toLowerCase()));
+            if (hit && Number.isFinite(hit.x)) baseArgs.push("-a", `${hit.x},${hit.y},${hit.w},${hit.h}`);
+          }
+          shot = await exec("scrot", ["--pointer", ...baseArgs, rawPng], { timeout: 20000, env: xenv(s) });
+          if (shot.code !== 0) shot = await exec("scrot", [...baseArgs, rawPng], { timeout: 20000, env: xenv(s) });
+          if (shot.code !== 0 && baseArgs.length) shot = await exec("scrot", [rawPng], { timeout: 20000, env: xenv(s) });
+        } else if (s.session === "wayland" && s.caps.grim) {
+          shot = await exec("grim", [rawPng], { timeout: 20000 });
+        } else return fail(`snapshot indisponível nesta sessão (${s.session}) — instale scrot (X11) ou grim (Wayland)`, { capabilities: s.caps });
+        if (!shot || shot.code !== 0 || !existsSync(rawPng)) return fail(`snapshot falhou na captura: ${String((shot && (shot.se || shot.error)) || "sem arquivo").trim().slice(0, 200)}`);
+        const encArgs = ["-hide_banner", "-loglevel", "error", "-i", rawPng, "-vf", `scale='min(${width},iw)':-2`];
+        if (fmt === "jpg") encArgs.push("-qscale:v", String(quality));
+        encArgs.push("-y", out);
+        const enc = await exec("ffmpeg", encArgs, { timeout: 30000 });
+        if (enc.code !== 0 || !existsSync(out)) return fail(`snapshot falhou ao escalar/codificar: ${String(enc.se || "").trim().slice(0, 200)} (raw: ${rawPng})`);
+        const bytes = statSync(out).size;
+        const ms = Date.now() - started;
+        return devOut({ summary: `snapshot otimizado ${fmt} ${width}px ${bytes}B em ${ms}ms${a.window ? ` (janela: ${a.window})` : ""} → ${out}`, data: { action, file: out, rawFile: rawPng, bytes, ms, width, format: fmt, session: s.session }, telemetry: { execution_time_ms: Date.now() - t0 } });
       }
       if (action === "activate") {
         if (!a.window) return fail("activate exige window (trecho do título)");

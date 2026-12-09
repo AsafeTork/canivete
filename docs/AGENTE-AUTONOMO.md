@@ -68,7 +68,11 @@ somente por nome: `SUPABASE_ACCESS_TOKEN`, `RENDER_API_KEY`, `E2B_API_KEY`,
 
 Detecta a sessão: `WAYLAND_DISPLAY` → Wayland; senão prova X11 (`xdotool`/`wmctrl`
 como o maestro do Chrome logado). Ações: `status`, `windows`, `activate`,
-`screenshot`, `click`, `move`, `drag`, `scroll`, `type`, `key`, `pointer`, `wait`.
+`screenshot`, `snapshot`, `click`, `move`, `drag`, `scroll`, `type`, `key`, `pointer`, `wait`.
+O `snapshot` é a captura otimizada p/ o agente ver rápido: tela cheia, janela focada
+(`-u`) ou por título (geometria via `wmctrl` + `scrot -a`), com cursor, escalada por
+ffmpeg p/ `width` (default 1280) em JPEG — devolve arquivo, bytes e `ms` medidos.
+O `screenshot` continua sendo o PNG tela-cheia sem escala.
 Coordenadas são validadas contra a geometria do display. X11 usa
 `xdotool`/`wmctrl`/`scrot`; Wayland exige `ydotool`/`wtype`/`grim` — sem o binário a
 tool falha dizendo o que instalar, nunca finge o clique.
@@ -80,7 +84,20 @@ Além de tap/text/key/swipe/open/install/pull/push/wake: `longpress`, `drag`,
 `logcat {lines,filter}`, `ls`/`cat`, `getprop`, `settings get|put|list`,
 `permissions`/`grant`, `enable`/`disable`, `forward`/`forward-remove`, `clipset`.
 Screenshot ganha `scale` (ffmpeg) p/ caber no contexto. Sem device, o erro continua
-acionável com os passos de pareamento.
+acionável com os passos de pareamento e **alarma o dono** (`notify-send` na mesa +
+linha em `~/.config/canivete/alerts.jsonl`, throttle de 5 min por título).
+
+Pareamento sem cabo nem código digitado — `cv_android_connect {action:"qr"}`:
+
+1. Gera payload `WIFI:T:ADB;S:<serviço>;P:<código>;;` e renderiza o QR (segno em
+   `~/.local/share/canivete/pylib`; Pillow do sistema), abrindo-o na tela do PC.
+2. Alarma o dono com as instruções; no celular: Depuração Wi-Fi → **Parear
+   dispositivo com QR code** e escanear (não é o app de câmera).
+3. O celular anuncia `_adb-tls-pairing._tcp` via mDNS com o nome do serviço; a tool
+   faz poll de `adb mdns services`, roda `adb pair` com o código do payload, acha o
+   `_adb-tls-connect._tcp`, conecta e salva o perfil Wi-Fi — sozinho.
+4. Timeout (padrão 90s) alarma de novo com o diagnóstico: mesma rede, Depuração
+   Wi-Fi ligada, mDNS/UDP 5353 não bloqueado; alternativa é cabo USB → tcpip.
 
 ## Engenharia reversa (`cv_reverse`)
 

@@ -5,7 +5,8 @@
 // aqui — shell input é o input sintético confiável). Sem device? erro acionável com os passos de pareamento.
 // ENV: CANIVETE_ADB_BIN (binário; padrão "adb" no PATH), CANIVETE_ADB_TMO (timeout base ms,
 // 3000-60000, padrão 15000), CANIVETE_CONFIG_DIR (perfil WiFi em <config>/adb.json).
-import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, statSync, appendFileSync } from "node:fs";
+import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { reg, devOut, exec } from "./ctx.mjs";
@@ -38,6 +39,24 @@ async function adbDevices() {
   }).filter(Boolean);
 }
 
+// Alarme ao dono quando o ADB não está logado/conectado: notify-send na mesa + linha
+// em ~/.config/canivete/alerts.jsonl. Throttle por título (padrão sem alarme repetido).
+const ADB_ALARM_LAST = new Map();
+async function adbAlarm(level, title, body, throttleMs = 0) {
+  const now = Date.now();
+  const last = ADB_ALARM_LAST.get(title) || 0;
+  if (throttleMs && now - last < throttleMs) return { alarmed: false, throttled: true };
+  ADB_ALARM_LAST.set(title, now);
+  const rec = { ts: new Date().toISOString(), source: "adb", level, title: String(title).slice(0, 120), body: String(body).slice(0, 300) };
+  try { mkdirSync(dirname(ADB_CFG()), { recursive: true }); appendFileSync(join(dirname(ADB_CFG()), "alerts.jsonl"), JSON.stringify(rec) + "\n", "utf8"); } catch {}
+  let notified = false;
+  try {
+    const r = await exec("notify-send", [`--urgency=${level === "critical" ? "normal" : level}`, "-a", "Canivete ADB", String(title).slice(0, 120), String(body).slice(0, 300)], { timeout: 8000 });
+    notified = r.code === 0;
+  } catch {}
+  return { alarmed: true, notified, ...rec };
+}
+
 // entrada comum: garante device; sem device → 1 tentativa de reconexão WiFi pelo perfil
 // ("ficar conectado rapidamente": o cabo pode sair, a conexão volta sozinha na próxima call).
 async function ensureDevice(serial) {
@@ -49,9 +68,13 @@ async function ensureDevice(serial) {
       const c = await adbRun(["connect", `${prof.ip}:${prof.port || 5555}`], 12000);
       devs = await adbDevices();
       if (devs.length) reconnected = true;
-      else return { ok: false, summary: `sem device e reconexão WiFi falhou (${c.se || c.so || "timeout"} em ${prof.ip}:${prof.port || 5555}) — ${PAIR_HINT}`, data: { profile: prof } };
+      else {
+        const alarm = await adbAlarm("normal", "ADB sem device", `Reconexão WiFi falhou (${prof.ip}:${prof.port || 5555}). Pareie com QR: cv_android_connect {action:"qr"}`, 300000);
+        return { ok: false, summary: `sem device e reconexão WiFi falhou (${c.se || c.so || "timeout"} em ${prof.ip}:${prof.port || 5555}) — ${PAIR_HINT} | ALARME: notificação enviada ao dono (detalhe em ~/.config/canivete/alerts.jsonl)`, data: { profile: prof, alarm } };
+      }
     } else {
-      return { ok: false, summary: `nenhum device ADB — ${PAIR_HINT}`, data: {} };
+      const alarm = await adbAlarm("normal", "ADB sem device", "Nenhum device ADB conectado. Pareie com QR: cv_android_connect {action:\"qr\"}", 300000);
+      return { ok: false, summary: `nenhum device ADB — ${PAIR_HINT} | ALARME: notificação enviada ao dono (detalhe em ~/.config/canivete/alerts.jsonl)`, data: { alarm } };
     }
   }
   const hit = serial ? devs.find((d) => d.serial === serial || (d.model && d.model.toLowerCase().includes(String(serial).toLowerCase()))) : devs[0];
@@ -100,13 +123,112 @@ reg("cv_adb_status", {
   },
 });
 
+// QR de pareamento (Android 11+): o host gera WIFI:T:ADB;S:<svc>;P:<code>;; — o celular
+// escaneia em Depuração Wi-Fi → "Parear dispositivo com QR code", anuncia
+// _adb-tls-pairing via mDNS com o nome do S, e nós completamos pair+connect sozinhos.
+function adbPairingPayload() {
+  const svc = `canivete-${Math.random().toString(36).slice(2, 8)}`;
+  const code = String(Math.floor(100000 + Math.random() * 900000));
+  return { svc, code, payload: `WIFI:T:ADB;S:${svc};P:${code};;` };
+}
+async function renderPairingQr(payload, out) {
+  const script = "import segno,sys\nqr=segno.make(sys.argv[1],error='m')\nqr.save(sys.argv[2],scale=20,border=4)\n";
+  const pylib = join(homedir(), ".local/share/canivete/pylib");
+  const env = { PYTHONPATH: [pylib, process.env.PYTHONPATH || ""].filter(Boolean).join(":") };
+  const r = await exec("python3", ["-c", script, payload, out], { timeout: 20000, env });
+  try { return r.code === 0 && statSync(out).size > 0; } catch { return false; }
+}
+function parseMdnsSvc(text, kind, svc) {
+  for (const ln of String(text || "").split("\n")) {
+    if (!ln.includes(kind) || !ln.includes(svc)) continue;
+    const m = ln.match(/(\d+\.\d+\.\d+\.\d+):(\d+)\s*$/);
+    if (m) return { ip: m[1], port: Number(m[2]) };
+  }
+  return null;
+}
+async function mdnsText() {
+  const r = await adbRun(["mdns", "services"], 8000);
+  return r.so || "";
+}
+async function openOnScreen(file, svc) {
+  try {
+    const env = { ...process.env, DISPLAY: process.env.DISPLAY || ":0", XAUTHORITY: process.env.XAUTHORITY || join(homedir(), ".Xauthority") };
+    const child = spawn("xdg-open", [file], { detached: true, stdio: "ignore", env });
+    child.once("error", () => {});
+    child.unref();
+    // xdg-open pode abrir atrás de janela maximizada (terminal): procura a janela do
+    // QR (título com o nome do serviço) e a traz à frente por até ~8s.
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const r = await exec("wmctrl", ["-lG"], { timeout: 4000, env });
+      const hit = String(r.so || "").split("\n").find((ln) => svc && ln.includes(svc));
+      const id = hit && hit.match(/^(0x[0-9a-fA-F]+)/)?.[1];
+      if (id) {
+        await exec("wmctrl", ["-i", "-a", id], { timeout: 4000, env });
+        return true;
+      }
+      await new Promise((res) => setTimeout(res, 700));
+    }
+    return true; // abriu em algum lugar; sem janela localizável, o arquivo segue válido
+  } catch { return false; }
+}
+const pollSleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 // ---- cv_adb_connect: USB→WiFi (sem args), pareamento com código, ou reconnect manual ----
 reg("cv_adb_connect", {
-  description: "Conecta ADB por WiFi e SALVA o perfil (reconexão automática dali em diante). {} sem args: device em USB → tcpip 5555 → conecta pelo WiFi da rede (desligue o cabo depois). {ip, port}: conecta direto (port padrão 5555). {ip, pairPort, code}: pareamento com código do diálogo Depuração WiFi (pairPort ≠ port de conexão). Destrutivo não — tcpip reinicia o adbd, tela pisca.",
-  inputSchema: { type: "object", properties: { ip: { type: "string", description: "IP do celular na rede (aparece no diálogo Depuração WiFi)" }, port: { type: "number", description: "porta de CONEXÃO (5555 após tcpip; a do diálogo de pareamento NÃO serve aqui)" }, pairPort: { type: "number", description: "porta de PAREAMENTO (diálogo 'Parear dispositivo com código', ex: 37xxx) — só com code" }, code: { type: "string", description: "código de pareamento de 6 dígitos" } }, required: [] },
-  run: async ({ ip, port, pairPort, code }) => {
+  description: "Conecta ADB por WiFi e SALVA o perfil (reconexão automática dali em diante). {action:\"qr\"}: gera QR na tela do PC — escaneie no celular (Depuração Wi-Fi → Parear com QR) e o pareamento+conexão completam sozinhos via mDNS. {} sem args: USB→tcpip 5555→WiFi. {ip,port}: conecta direto. {ip,pairPort,code}: pareamento por código. Sem device, alarma o dono (notify-send + alerts.jsonl).",
+  inputSchema: { type: "object", properties: { action: { type: "string", enum: ["qr", "connect", "usb-wifi"], description: "qr = pareamento por QR code mostrado na tela do PC (espera o scan via mDNS)" }, timeoutSec: { type: "number", description: "qr: segundos esperando o scan (default 90, máx 180)" }, show: { type: "boolean", description: "qr: abre o QR na tela do PC (default true)" }, ip: { type: "string", description: "IP do celular na rede (aparece no diálogo Depuração WiFi)" }, port: { type: "number", description: "porta de CONEXÃO (5555 após tcpip; a do diálogo de pareamento NÃO serve aqui)" }, pairPort: { type: "number", description: "porta de PAREAMENTO (diálogo 'Parear dispositivo com código', ex: 37xxx) — só com code" }, code: { type: "string", description: "código de pareamento de 6 dígitos" } }, required: [] },
+  run: async ({ ip, port, pairPort, code, action, timeoutSec, show }) => {
     const t0 = Date.now();
     const prof = loadProfile();
+    // 0) QR: sem device nenhum — gera, mostra na tela, alarma e completa o pareamento sozinho
+    if (action === "qr") {
+      const waitSec = Math.min(Math.max(Number(timeoutSec) || 90, 10), 180);
+      const { svc, code: pairCode, payload } = adbPairingPayload();
+      const qrFile = join(tmpdir(), `canivete-adb-qr-${svc}.png`);
+      const rendered = await renderPairingQr(payload, qrFile);
+      if (!rendered) {
+        const alarm = await adbAlarm("critical", "ADB QR não gerado", "Falta o gerador de QR (segno). Instale: python3 -m pip install --target ~/.local/share/canivete/pylib segno");
+        return devOut({ status: "error", summary: `QR não renderizado (segno ausente) — alarme ao dono enviado. Payload manual (efêmero): ${payload} | instale: python3 -m pip install --target ~/.local/share/canivete/pylib segno`, data: { action, serviceName: svc, payload, alarm }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      }
+      const shown = show === false ? false : await openOnScreen(qrFile, svc);
+      const alarm = await adbAlarm("normal", "Parear ADB por QR", "Escaneie o QR da tela do PC: no celular, Depuração Wi-Fi → Parear dispositivo com QR code. O pareamento completa sozinho.");
+      const deadline = Date.now() + waitSec * 1000;
+      let lastMdns = "";
+      while (Date.now() < deadline) {
+        lastMdns = await mdnsText();
+        const pairSvc = parseMdnsSvc(lastMdns, "_adb-tls-pairing._tcp", svc);
+        if (pairSvc) {
+          const pr = await adbRun(["pair", `${pairSvc.ip}:${pairSvc.port}`, pairCode], 20000);
+          if (!/success|paread|paired/i.test(`${pr.so} ${pr.se}`)) {
+            const a2 = await adbAlarm("normal", "Pareamento QR falhou", `${pr.se || pr.so || "sem resposta"} — gere um QR novo e tente de novo.`);
+            return devOut({ status: "error", summary: `adb pair falhou: ${pr.se || pr.so || "sem resposta"} — alarme ao dono enviado; gere um QR novo`, data: { action, qrFile, serviceName: svc, alarm: a2 }, telemetry: { execution_time_ms: Date.now() - t0 } });
+          }
+          const cDeadline = Date.now() + 30000;
+          let connSvc = null;
+          while (Date.now() < cDeadline && !connSvc) {
+            const txt = await mdnsText();
+            connSvc = parseMdnsSvc(txt, "_adb-tls-connect._tcp", svc);
+            if (!connSvc) {
+              const all = parseMdnsSvc(txt, "_adb-tls-connect._tcp", "");
+              if (all && !String(txt).includes("_adb-tls-pairing")) connSvc = all;
+            }
+            if (!connSvc) await pollSleep(2000);
+          }
+          let devs = await adbDevices();
+          if (connSvc) {
+            await adbRun(["connect", `${connSvc.ip}:${connSvc.port}`], 15000);
+            devs = await adbDevices();
+            if (devs.some((d) => d.state === "device")) saveProfile({ ip: connSvc.ip, port: connSvc.port, ts: new Date().toISOString() });
+          }
+          const a3 = await adbAlarm("low", "ADB conectado por QR", devs.some((d) => d.state === "device") ? "Pareado e conectado — perfil Wi-Fi salvo." : "Pareado; conecte com cv_android_connect {ip,port} do diálogo de Depuração Wi-Fi.");
+          return devOut({ summary: `pareado por QR (${svc})${devs.some((d) => d.state === "device") ? " e conectado — perfil Wi-Fi salvo" : "; conecte pelo cv_android_connect com ip/porta de conexão"}`, data: { action, qrFile, serviceName: svc, devices: devs, alarm: a3 }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_adb_extract", reason: devs.some((d) => d.state === "device") ? "Extrair a tela inteira em 1 call" : "Conferir devices após conectar" }] });
+        }
+        await pollSleep(2000);
+      }
+      const a4 = await adbAlarm("normal", "QR ADB expirado sem pareamento", `Nada recebido em ${waitSec}s. Verifique: Depuração Wi-Fi ligada, celular e PC na mesma rede, mDNS (UDP 5353) não bloqueado. Alternativa: cabo USB → cv_android_connect {}.`);
+      return devOut({ status: "error", summary: `QR expirou sem pareamento (${waitSec}s, serviço ${svc}) — alarme ao dono enviado. Confira Depuração Wi-Fi ligada + mesma rede; tente de novo ou via USB`, data: { action, qrFile, serviceName: svc, payload, shown, alarm: a4, mdnsTail: lastMdns.slice(-500) }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    }
     // 1) pareamento com código (Android 11+)
     if (code) {
       if (!ip || !pairPort) return devOut({ status: "error", summary: `pareamento por código exige ip + pairPort (a porta do diálogo de PAREAMENTO, ex 37xxx — a de conexão é outra) — veja o diálogo "Depuração WiFi" no celular`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
@@ -196,8 +318,8 @@ reg("cv_adb_extract", {
 
 // ---- cv_adb_act: controle (tap por texto!, text, key, swipe, open, pull/push, install...) ----
 reg("cv_adb_act", {
-  description: "AGE no Android: tap (x/y ou text=rótulo), text, key, swipe/longpress/drag, open/intent (deeplink), shell arbitrário no device, logcat, ls/cat, getprop/settings, permissions/grant, enable/disable, install/uninstall/clear, pull/push, forward, clipset, wake. Depois: cv_adb_extract p/ ver o efeito. O toque do adb É o input de usuário real.",
-  inputSchema: { type: "object", properties: { serial: { type: "string" }, action: { type: "string", enum: ["tap", "text", "key", "swipe", "longpress", "drag", "keycombo", "open", "intent", "shell", "logcat", "ls", "cat", "getprop", "settings", "permissions", "grant", "enable", "disable", "install", "uninstall", "clear", "pull", "push", "forward", "forward-remove", "clipset", "wake"], description: "tap/text/key/swipe/longpress/drag/keycombo · open {pkg} · intent {command:\"am start -a ... -d url\"} · shell {command} · logcat {lines,filter} · ls/cat {remote} · getprop {name} · settings {mode:get|put|list,name,value} · permissions/grant/enable/disable {pkg[,permission]} · install {local} · pull/push {local,remote} · forward {local,remote} · clipset {text} · wake" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, ms: { type: "number", description: "duração do swipe/longpress (padrão 300/800)" }, text: { type: "string", description: "tap: rótulo · text/clipset: conteúdo" }, key: { type: "string" }, key2: { type: "string", description: "2ª tecla do keycombo" }, pkg: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, command: { type: "string", description: "shell no device ou comando am validado" }, name: { type: "string", description: "getprop/settings name" }, value: { type: "string", description: "valor do settings put" }, mode: { type: "string", description: "settings: get|put|list" }, permission: { type: "string", description: "permissão p/ grant (ex: android.permission.CAMERA)" }, lines: { type: "number", description: "linhas do logcat (default 300, máx 2000)" }, filter: { type: "string", description: "filtro substring do logcat (separar por |)" } }, required: ["action"] },
+  description: "AGE no Android: tap (x/y ou text=rótulo), text, key, swipe/longpress/drag, open/intent (deeplink), shell arbitrário no device, logcat, ls/cat, getprop/settings, wm size/density, appops, content query, permissions/grant, enable/disable, install/uninstall/clear, pull/push, forward, clipset, wake. Depois: cv_adb_extract p/ ver o efeito. O toque do adb É o input de usuário real.",
+  inputSchema: { type: "object", properties: { serial: { type: "string" }, action: { type: "string", enum: ["tap", "text", "key", "swipe", "longpress", "drag", "keycombo", "open", "intent", "shell", "logcat", "ls", "cat", "getprop", "settings", "wm", "appops", "content", "permissions", "grant", "enable", "disable", "install", "uninstall", "clear", "pull", "push", "forward", "forward-remove", "clipset", "wake"], description: "tap/text/key/swipe/longpress/drag/keycombo · open {pkg} · intent {command:\"am start -a ... -d url\"} · shell {command} · logcat {lines,filter} · ls/cat {remote} · getprop {name} · settings {mode:get|put|list,name,value} · permissions/grant/enable/disable {pkg[,permission]} · install {local} · pull/push {local,remote} · forward {local,remote} · clipset {text} · wake" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, ms: { type: "number", description: "duração do swipe/longpress (padrão 300/800)" }, text: { type: "string", description: "tap: rótulo · text/clipset: conteúdo" }, key: { type: "string" }, key2: { type: "string", description: "2ª tecla do keycombo" }, pkg: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, command: { type: "string", description: "shell no device ou comando am validado" }, name: { type: "string", description: "getprop/settings name" }, value: { type: "string", description: "valor do settings put" }, mode: { type: "string", description: "settings: get|put|list" }, permission: { type: "string", description: "permissão p/ grant (ex: android.permission.CAMERA)" }, lines: { type: "number", description: "linhas do logcat (default 300, máx 2000)" }, filter: { type: "string", description: "filtro substring do logcat (separar por |)" } }, required: ["action"] },
   run: async (a) => {
     const t0 = Date.now();
     const g = await ensureDevice(a.serial);
@@ -326,6 +448,33 @@ reg("cv_adb_act", {
         const r = await sh(cmd, 20000);
         data.output = String(r.so || r.se || "").slice(0, 8000);
         summary = `settings ${mode} ${name}: ${(data.output.split("\n")[0] || "").slice(0, 160)}`;
+      } else if (a.action === "wm") {
+        const mode = ["size", "density"].includes(a.mode) ? a.mode : "size";
+        const what = a.mode === "density" ? "density" : "size";
+        let cmd;
+        if (a.value === undefined || a.value === "" || a.value === "get") cmd = `wm ${what}`;
+        else if (a.value === "reset") cmd = `wm ${what} reset`;
+        else if (mode === "size" && /^\d+x\d+$/.test(String(a.value))) cmd = `wm size ${a.value}`;
+        else if (mode === "density" && /^\d+$/.test(String(a.value))) cmd = `wm density ${a.value}`;
+        else return devOut({ status: "error", summary: `wm ${mode} exige value "get"|"reset"|"${mode === "size" ? "WxH" : "número"}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const r = await sh(cmd, 15000);
+        data.output = String(r.so || r.se || "").trim().slice(0, 2000);
+        summary = `${cmd}: ${data.output.split("\n").slice(0, 3).join(" | ").slice(0, 200) || "(sem saída — override aplicado)"}`;
+      } else if (a.action === "appops") {
+        const pkg = String(a.pkg || "").replace(/[^A-Za-z0-9._]/g, "");
+        if (!pkg) return devOut({ status: "error", summary: "appops precisa {pkg} (opcional: {name:operação, value:allow|deny|ignore|default} p/ setar)", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const op = String(a.name || "").replace(/[^A-Za-z0-9_]/g, "");
+        const val = ["allow", "deny", "ignore", "default"].includes(a.value) ? a.value : null;
+        const cmd = op && val ? `cmd appops set ${pkg} ${op} ${val}` : `cmd appops get ${pkg}`;
+        const r = await sh(cmd, 20000);
+        data.output = String(r.so || r.se || "").slice(0, 8000);
+        summary = op && val ? `appops ${pkg} ${op} ${val} aplicado` : `appops de ${pkg} (${data.output.split("\n").filter(Boolean).length} linhas)`;
+      } else if (a.action === "content") {
+        const uri = String(a.remote || a.text || "").trim();
+        if (!/^content:\/\/[A-Za-z0-9._\-/%]+$/.test(uri)) return devOut({ status: "error", summary: "content precisa {remote:\"content://com.exemplo.provider/tabela\"} (sem espaços/aspas)", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        const r = await sh(`content query --uri ${uri}`, 30000);
+        data.output = String(r.so || r.se || "").slice(0, 12000);
+        summary = `content query ${uri}: ${data.output.split("\n").filter(Boolean).length} linha(s)`;
       } else if (a.action === "permissions" || a.action === "grant" || a.action === "enable" || a.action === "disable") {
         const pkg = String(a.pkg || "").replace(/[^A-Za-z0-9._]/g, "");
         if (!pkg) return devOut({ status: "error", summary: `${a.action} precisa {pkg}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
@@ -372,11 +521,21 @@ reg("cv_adb_screen", {
     const S = ["-s", g.dev.serial];
     const rem = "/sdcard/.cv-shot.png";
     const f = join(tmpdir(), `opencode-adb-${Date.now().toString(36)}.png`);
-    const cap = await adbRun([...S, "shell", `screencap -p ${rem}`], 20000);
-    if (cap.code !== 0) return devOut({ status: "error", summary: `screencap falhou: ${cap.se || "sem resposta"} — tela bloqueada não impede, mas device sumido sim (cv_adb_status)`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
-    const pull = await adbRun([...S, "pull", rem, f], 30000);
-    try { await adbRun([...S, "shell", `rm -f ${rem}`], 5000); } catch {}
-    if (pull.code !== 0) return devOut({ status: "error", summary: `pull falhou: ${pull.se || pull.so || "timeout"} — tente de novo (WiFi lento?)`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+    // caminho rápido documentado: exec-out = PNG direto no stdout do adb (1 RTT, sem
+    // arquivo no device nem pull). Fallback: screencap no device + pull (clássico).
+    let pulled = false;
+    try {
+      const q = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+      const r = await exec("bash", ["-c", `${q(ADB_BIN())} -s ${q(g.dev.serial)} exec-out screencap -p > ${q(f)}`], { timeout: 30000 });
+      pulled = r.code === 0 && statSync(f).size > 1000;
+    } catch {}
+    if (!pulled) {
+      const cap = await adbRun([...S, "shell", `screencap -p ${rem}`], 20000);
+      if (cap.code !== 0) return devOut({ status: "error", summary: `screencap falhou: ${cap.se || "sem resposta"} — tela bloqueada não impede, mas device sumido sim (cv_adb_status)`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+      const pull = await adbRun([...S, "pull", rem, f], 30000);
+      try { await adbRun([...S, "shell", `rm -f ${rem}`], 5000); } catch {}
+      if (pull.code !== 0) return devOut({ status: "error", summary: `pull falhou: ${pull.se || pull.so || "timeout"} — tente de novo (WiFi lento?)`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+    }
     let finalFile = f;
     const sc = Number(scale);
     if (Number.isFinite(sc) && sc > 0 && sc < 1) {
