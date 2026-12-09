@@ -197,7 +197,12 @@ def main():
         except Exception:
             return False
 
+    place_count = [0]
+
     def place(x, y):
+        place_count[0] += 1
+        if place_count[0] % 3 == 0:
+            stack_below_active()
         win.configure(
             x=int(x) - cur_tip[0][0],
             y=int(y) - cur_tip[0][1],
@@ -257,6 +262,13 @@ def main():
             sib = parent if (parent is not None and parent.id == root.id) else f
             win.configure(sibling=sib, stack_mode=X.Below)
             pulse_win.configure(sibling=sib, stack_mode=X.Below)
+            try:
+                pg = sib.get_geometry()
+                pa = sib.get_attributes()
+                owner_track[0] = (sib.id, pg.x, pg.y, pg.width + 2 * pg.border_width,
+                                  pg.height + 2 * pg.border_width, pa.map_state == X.IsViewable)
+            except Exception:
+                pass
             disp.flush()
         except Exception as e:
             try:
