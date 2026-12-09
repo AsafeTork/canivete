@@ -4,7 +4,7 @@ o cursor do navegador) e clica via XSendEvent SEM mover o cursor real do dono.
 Protocolo: 1 JSON por linha no stdin -> 1 JSON por linha no stdout.
 Requer python-xlib em ~/.local/share/canivete/pylib (instalado pela ferramenta)."""
 
-import sys, os, json, time, math
+import sys, os, json, time, math, threading
 
 sys.path.insert(0, os.path.expanduser("~/.local/share/canivete/pylib"))
 
@@ -19,11 +19,56 @@ from Xlib.ext import shape, composite
 W, H = 40, 40  # janela maior que a seta (34) p/ o halo caber sem clipar em fragmentos
 TIP = (5, 3)  # ponta da seta dentro da janela (o clique mira aqui)
 ARROW = [(5, 3), (5, 25), (12, 19), (16, 27), (20, 26), (16, 18), (23, 18)]
-IBEAM = [(12, 2), (22, 2), (22, 6), (19, 6), (19, 28), (22, 28), (22, 32), (12, 32), (12, 28), (15, 28), (15, 6), (12, 6)]
-RESIZE_H = [(2, 17), (10, 10), (10, 15), (24, 15), (24, 10), (32, 17), (24, 24), (24, 19), (10, 19), (10, 24)]
-RESIZE_V = [(17, 2), (10, 10), (15, 10), (15, 24), (10, 24), (17, 32), (24, 24), (19, 24), (19, 10), (24, 10)]
-SHAPE_POLYS = {"arrow": ARROW, "ibeam": IBEAM, "resize_h": RESIZE_H, "resize_v": RESIZE_V}
-SHAPE_TIPS = {"arrow": (5, 3), "ibeam": (17, 17), "resize_h": (17, 17), "resize_v": (17, 17)}
+IBEAM = [
+    (12, 2),
+    (22, 2),
+    (22, 6),
+    (19, 6),
+    (19, 28),
+    (22, 28),
+    (22, 32),
+    (12, 32),
+    (12, 28),
+    (15, 28),
+    (15, 6),
+    (12, 6),
+]
+RESIZE_H = [
+    (2, 17),
+    (10, 10),
+    (10, 15),
+    (24, 15),
+    (24, 10),
+    (32, 17),
+    (24, 24),
+    (24, 19),
+    (10, 19),
+    (10, 24),
+]
+RESIZE_V = [
+    (17, 2),
+    (10, 10),
+    (15, 10),
+    (15, 24),
+    (10, 24),
+    (17, 32),
+    (24, 24),
+    (19, 24),
+    (19, 10),
+    (24, 10),
+]
+SHAPE_POLYS = {
+    "arrow": ARROW,
+    "ibeam": IBEAM,
+    "resize_h": RESIZE_H,
+    "resize_v": RESIZE_V,
+}
+SHAPE_TIPS = {
+    "arrow": (5, 3),
+    "ibeam": (17, 17),
+    "resize_h": (17, 17),
+    "resize_v": (17, 17),
+}
 LIME = (0xC2, 0xFF, 0x3D)
 LIME_DIM = (0x7F, 0xB3, 0x12)
 
@@ -126,7 +171,11 @@ def main():
 
     def place(x, y):
         win.configure(
-            x=int(x) - cur_tip[0][0], y=int(y) - cur_tip[0][1], width=W, height=H, stack_mode=X.Above
+            x=int(x) - cur_tip[0][0],
+            y=int(y) - cur_tip[0][1],
+            width=W,
+            height=H,
+            stack_mode=X.Above,
         )
         disp.flush()
 
@@ -186,7 +235,9 @@ def main():
         show()
         for i in range(1, steps + 1):
             t = i / steps
-            ease = t if style == "linear" else 1 - (1 - t) ** 3  # cubic-out = glide do navegador
+            ease = (
+                t if style == "linear" else 1 - (1 - t) ** 3
+            )  # cubic-out = glide do navegador
             nx = round(sx + (tx - sx) * ease)
             ny = round(sy + (ty - sy) * ease)
             place(nx, ny)
@@ -319,9 +370,17 @@ def main():
 
     def send_motion(target, ox, oy, x, y, state=0):
         ev = xevent.MotionNotify(
-            detail=0, time=X.CurrentTime, root=root.id, window=target.id, child=0,
-            root_x=int(x), root_y=int(y), event_x=int(x - ox), event_y=int(y - oy),
-            state=0, same_screen=1,
+            detail=0,
+            time=X.CurrentTime,
+            root=root.id,
+            window=target.id,
+            child=0,
+            root_x=int(x),
+            root_y=int(y),
+            event_x=int(x - ox),
+            event_y=int(y - oy),
+            state=0,
+            same_screen=1,
         )
         disp.send_event(target, ev, propagate=False)
         disp.flush()
@@ -329,21 +388,30 @@ def main():
     def send_crossing(target, ox, oy, x, y, enter):
         cls = xevent.EnterNotify if enter else xevent.LeaveNotify
         ev = cls(
-            detail=X.NotifyAncestor, time=X.CurrentTime, root=root.id, window=target.id,
-            child=0, root_x=int(x), root_y=int(y),
-            event_x=int(x - ox), event_y=int(y - oy), state=0,
-            mode=X.NotifyNormal, flags=1,
+            detail=X.NotifyAncestor,
+            time=X.CurrentTime,
+            root=root.id,
+            window=target.id,
+            child=0,
+            root_x=int(x),
+            root_y=int(y),
+            event_x=int(x - ox),
+            event_y=int(y - oy),
+            state=0,
+            mode=X.NotifyNormal,
+            flags=1,
         )
         disp.send_event(target, ev, propagate=False)
         disp.flush()
 
-    def do_hover(tx, ty, duration_ms=None, dwell_ms=900):
+    def do_hover(tx, ty, duration_ms=None, dwell_ms=900, wid=None):
         # REGRA DO DONO: nunca mover o cursor real. Hover sintético completo:
         # EnterNotify forjado + MotionNotify repetido na pausa + LeaveNotify no fim —
         # é a sequência que faz widget mudar cor/tamanho como com o cursor real.
         real_before = real_pointer()
         ms = glide(tx, ty, duration_ms)
-        target, ox, oy = find_target(tx, ty)
+        hit = find_by_id(int(wid, 16)) if wid else None
+        target, ox, oy = hit if hit else find_target(tx, ty)
         set_shape(shape_for(tx, ty))
         place(pos[0], pos[1])
         dwell = max(0, min(int(dwell_ms or 0), 5000))
@@ -381,10 +449,13 @@ def main():
             pix = win.composite_name_window_pixmap()
             disp.flush()
             time.sleep(0.15)
-            img = pix.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
+            img = pix.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xFFFFFFFF)
             from PIL import Image
+
             stride = len(img.data) // (g.height * 4)
-            im = Image.frombytes("RGB", (stride, g.height), img.data, "raw", "RGBX").crop((0, 0, g.width, g.height))
+            im = Image.frombytes(
+                "RGB", (stride, g.height), img.data, "raw", "RGBX"
+            ).crop((0, 0, g.width, g.height))
             im.save(out)
             return {"file": out, "width": g.width, "height": g.height}
         finally:
@@ -399,14 +470,42 @@ def main():
                     pass
             disp.flush()
 
-    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None):
+    def find_by_id(wid_int):
+        found = [None]
+
+        def walk(w, ox, oy):
+            if found[0] is not None:
+                return
+            try:
+                children = w.query_tree().children
+            except Exception:
+                return
+            for child in children:
+                if found[0] is not None:
+                    return
+                try:
+                    g = child.get_geometry()
+                except Exception:
+                    continue
+                cx = ox + g.x + g.border_width
+                cy = oy + g.y + g.border_width
+                if child.id == wid_int:
+                    found[0] = [child, cx, cy]
+                    return
+                walk(child, cx, cy)
+
+        walk(root, 0, 0)
+        return found[0]
+
+    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None, wid=None):
         # drag sintético: press + MotionNotify com máscara do botão ao longo do trajeto
         # + release (seleção/arraste em apps que aceitam XSendEvent). Real intocado.
         real_before = real_pointer()
         ms = glide(tx, ty, duration_ms)
         set_shape(shape_for(tx, ty))
         place(pos[0], pos[1])
-        target, ox, oy = find_target(tx, ty)
+        hit = find_by_id(int(wid, 16)) if wid else None
+        target, ox, oy = hit if hit else find_target(tx, ty)
         send_button(target, ox, oy, tx, ty, button, True)
         time.sleep(0.08)
         steps = 24
@@ -438,13 +537,14 @@ def main():
             "realMoved": real_before != real_after,
         }
 
-    def do_scroll(tx, ty, dy, duration_ms=None):
+    def do_scroll(tx, ty, dy, duration_ms=None, wid=None):
         # scroll sintético: Button4/5 repetidos na janela sob a seta
         real_before = real_pointer()
         ms = glide(tx, ty, duration_ms)
         set_shape(shape_for(tx, ty))
         place(pos[0], pos[1])
-        target, ox, oy = find_target(tx, ty)
+        hit = find_by_id(int(wid, 16)) if wid else None
+        target, ox, oy = hit if hit else find_target(tx, ty)
         btn = 4 if dy < 0 else 5
         reps = max(1, min(abs(int(dy)), 50))
         for _ in range(reps):
@@ -464,12 +564,13 @@ def main():
             "realMoved": real_before != real_after,
         }
 
-    def do_click(tx, ty, button, double, duration_ms=None):
+    def do_click(tx, ty, button, double, duration_ms=None, wid=None):
         # REGRA DO DONO: nunca mover o cursor real — clique sintético (XSendEvent)
         # na janela sob a seta virtual, após o glide desenhado até o alvo.
         real_before = real_pointer()
         ms = glide(tx, ty, duration_ms)
-        target, ox, oy = find_target(tx, ty)
+        hit = find_by_id(int(wid, 16)) if wid else None
+        target, ox, oy = hit if hit else find_target(tx, ty)
         set_shape(shape_for(tx, ty))
         place(pos[0], pos[1])
         reps = 2 if double else 1
@@ -494,10 +595,29 @@ def main():
         sys.stdout.write(json.dumps(obj) + "\n")
         sys.stdout.flush()
 
+    # auto-hide: seta parada por >1,5s some sozinha (não fica por cima atrapalhando
+    # quem está digitando); o watchdog só age com o loop principal bloqueado no stdin.
+    last_act = [time.time()]
+
+    def watchdog():
+        nonlocal visible
+        while True:
+            time.sleep(0.4)
+            if visible and time.time() - last_act[0] > 1.5:
+                try:
+                    win.unmap()
+                    visible = False
+                    disp.flush()
+                except Exception:
+                    pass
+
+    threading.Thread(target=watchdog, daemon=True).start()
+
     for line in sys.stdin:
         line = line.strip()
         if not line:
             continue
+        last_act[0] = time.time()
         try:
             cmd = json.loads(line)
         except Exception as e:
@@ -550,7 +670,13 @@ def main():
                 )
             elif op == "hover":
                 tx, ty = int(cmd["x"]), int(cmd["y"])
-                info = do_hover(tx, ty, cmd.get("durationMs"), cmd.get("dwellMs", 900))
+                info = do_hover(
+                    tx,
+                    ty,
+                    cmd.get("durationMs"),
+                    cmd.get("dwellMs", 900),
+                    cmd.get("wid"),
+                )
                 respond(
                     {
                         "ok": True,
@@ -564,13 +690,38 @@ def main():
                 respond({"ok": True, **info})
             elif op == "drag":
                 info = do_drag(
-                    int(cmd["x"]), int(cmd["y"]), int(cmd["x2"]), int(cmd["y2"]),
-                    int(cmd.get("button") or 1), cmd.get("durationMs"),
+                    int(cmd["x"]),
+                    int(cmd["y"]),
+                    int(cmd["x2"]),
+                    int(cmd["y2"]),
+                    int(cmd.get("button") or 1),
+                    cmd.get("durationMs"),
+                    cmd.get("wid"),
                 )
-                respond({"ok": True, "pos": {"x": pos[0], "y": pos[1]}, "visible": True, **info})
+                respond(
+                    {
+                        "ok": True,
+                        "pos": {"x": pos[0], "y": pos[1]},
+                        "visible": True,
+                        **info,
+                    }
+                )
             elif op == "scroll":
-                info = do_scroll(int(cmd["x"]), int(cmd["y"]), int(cmd.get("dy") or -3), cmd.get("durationMs"))
-                respond({"ok": True, "pos": {"x": pos[0], "y": pos[1]}, "visible": True, **info})
+                info = do_scroll(
+                    int(cmd["x"]),
+                    int(cmd["y"]),
+                    int(cmd.get("dy") or -3),
+                    cmd.get("durationMs"),
+                    cmd.get("wid"),
+                )
+                respond(
+                    {
+                        "ok": True,
+                        "pos": {"x": pos[0], "y": pos[1]},
+                        "visible": True,
+                        **info,
+                    }
+                )
             elif op == "click":
                 tx, ty = int(cmd["x"]), int(cmd["y"])
                 info = do_click(
@@ -579,6 +730,7 @@ def main():
                     int(cmd.get("button") or 1),
                     bool(cmd.get("double")),
                     cmd.get("durationMs"),
+                    cmd.get("wid"),
                 )
                 ms = info.get("durationMs", 0)
                 respond(
