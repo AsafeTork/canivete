@@ -100,6 +100,19 @@ Coordenadas são validadas contra a geometria do display. X11 usa
 `xdotool`/`wmctrl`/`scrot`; Wayland exige `ydotool`/`wtype`/`grim` — sem o binário a
 tool falha dizendo o que instalar, nunca finge o clique.
 
+Reuso primeiro, sempre na tela real visível: janela nova nasce na frente por padrão
+(abre cobrindo a sua), então o agente deve **reutilizar as janelas já abertas** —
+`cv_desktop {action:"apps"}` lista os apps instalados marcando quais já têm janela
+aberta (`onlyRunning:true` filtra) — e só abrir janela nova quando realmente precisar.
+Digitar em janela de fundo (`type`/`key` com `window:` e sem `focus:true`) usa
+`xdotool --window` (XSendEvent): funciona em apps que aceitam evento sintético e é
+ignorado onde o toolkit exige foco real (medido: GtkSourceView do Mousepad não
+inseriu) — nesses casos o agente avisa em vez de roubar o foco; `focus:true` é o
+opt-in explícito por chamada. Captura de janela **sobreposta**: `snapshot {wid}`
+usa o pixmap do servidor via Composite (redirect temporário + restauração) e
+devolve o conteúdo da janela mesmo coberta por outra — medido no wallpaper do
+desktop atrás do terminal fullscreen.
+
 ## Android profundo (`cv_android_act`, sem tool nova)
 
 Além de tap/text/key/swipe/open/install/pull/push/wake: `longpress`, `drag`,

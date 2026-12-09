@@ -12,7 +12,7 @@ from Xlib import X
 from Xlib.display import Display
 from Xlib.protocol import event as xevent
 from Xlib.protocol.structs import Rectangle
-from Xlib.ext import shape
+from Xlib.ext import shape, composite
 
 # Mesmo desenho do cursor do navegador (extension/content.js ubShowCursor):
 # seta SVG 34px, fill #c2ff3d, stroke #0b0b0b, glide cubic-bezier(.2,.8,.2,1).
@@ -367,6 +367,38 @@ def main():
             "realMoved": real_before != real_after,
         }
 
+    def capture_window(wid_str, out):
+        # Captura de janela SOBREPOSTA: redirect temporário (Composite) -> pixmap do
+        # servidor -> restaura. Sem isso o XGetImage devolve quem está por cima.
+        # Na janela já visível o redirect é inócuo; na coberta é o único caminho.
+        win = disp.create_resource_object("window", int(wid_str, 16))
+        g = win.get_geometry()
+        pix = None
+        try:
+            win.composite_redirect_window(composite.RedirectAutomatic)
+            disp.flush()
+            time.sleep(0.35)
+            pix = win.composite_name_window_pixmap()
+            disp.flush()
+            time.sleep(0.15)
+            img = pix.get_image(0, 0, g.width, g.height, X.ZPixmap, 0xffffffff)
+            from PIL import Image
+            stride = len(img.data) // (g.height * 4)
+            im = Image.frombytes("RGB", (stride, g.height), img.data, "raw", "RGBX").crop((0, 0, g.width, g.height))
+            im.save(out)
+            return {"file": out, "width": g.width, "height": g.height}
+        finally:
+            try:
+                win.composite_unredirect_window(composite.RedirectAutomatic)
+            except Exception:
+                pass
+            if pix is not None:
+                try:
+                    pix.free()
+                except Exception:
+                    pass
+            disp.flush()
+
     def do_drag(tx, ty, tx2, ty2, button, duration_ms=None):
         # drag sintético: press + MotionNotify com máscara do botão ao longo do trajeto
         # + release (seleção/arraste em apps que aceitam XSendEvent). Real intocado.
@@ -527,6 +559,9 @@ def main():
                         **info,
                     }
                 )
+            elif op == "capture":
+                info = capture_window(str(cmd["wid"]), str(cmd["out"]))
+                respond({"ok": True, **info})
             elif op == "drag":
                 info = do_drag(
                     int(cmd["x"]), int(cmd["y"]), int(cmd["x2"]), int(cmd["y2"]),

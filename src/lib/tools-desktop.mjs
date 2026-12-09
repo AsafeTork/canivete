@@ -144,6 +144,51 @@ async function findWindowId(s, needle) {
   return null;
 }
 
+// Catálogo de apps instalados (.desktop) — p/ reusar o que já está aberto antes de
+// abrir janela nova (janela nova nasce na frente e rouba a cena por padrão).
+function parseDesktopApps() {
+  const dirs = ["/usr/share/applications", join(homedir(), ".local/share/applications"), "/var/lib/snapd/desktop/applications"];
+  const apps = [];
+  const seen = new Set();
+  for (const dir of dirs) {
+    let files = [];
+    try { files = readdirSync(dir).filter((f) => f.endsWith(".desktop")).slice(0, 500); } catch { continue; }
+    for (const f of files) {
+      try {
+        const p = join(dir, f);
+        if (statSync(p).size > 131072) continue;
+        const txt = readFileSync(p, "utf8");
+        const entry = {};
+        let inEntry = false;
+        for (const ln of txt.split("\n")) {
+          const t = ln.trim();
+          if (t.startsWith("[")) { inEntry = t === "[Desktop Entry]"; continue; }
+          if (!inEntry) continue;
+          const eq = t.indexOf("=");
+          if (eq > 0) entry[t.slice(0, eq)] = t.slice(eq + 1);
+        }
+        if (!entry.Name || entry.NoDisplay === "true" || entry.Hidden === "true") continue;
+        const toks = [...String(entry.Exec || "").matchAll(/"([^"]+)"|(\S+)/g)].map((m) => m[1] || m[2]).filter(Boolean);
+        let first = toks[0] || "";
+        if (first === "env") first = toks.find((t) => !t.includes("=") && t !== "env") || "";
+        const execBase = first.split("/").pop().replace(/\.desktop$/, "");
+        const key = `${execBase}|${entry.Name.toLowerCase()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        apps.push({
+          name: entry.Name.slice(0, 80),
+          exec: first.slice(0, 120),
+          execBase,
+          ...(entry.Icon ? { icon: entry.Icon.slice(0, 80) } : {}),
+          categories: String(entry.Categories || "").split(";").filter(Boolean).slice(0, 6),
+          terminal: entry.Terminal === "true",
+        });
+      } catch {}
+    }
+  }
+  return apps.sort((a, b) => a.name.localeCompare(b.name));
+}
+
 async function listWindows(s) {
   if (s.session === "x11") {
     const r = await exec("wmctrl", ["-lG"], { timeout: 8000, env: xenv(s) });
@@ -162,8 +207,11 @@ reg("cv_desktop", {
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll", "vcursor-hide", "close-window"], default: "status" },
+      action: { type: "string", enum: ["status", "windows", "apps", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hover", "vcursor-drag", "vcursor-scroll", "vcursor-hide", "close-window"], default: "status" },
+      onlyRunning: { type: "boolean", description: "apps: listar só os que já têm janela aberta" },
       durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
+      wid: { type: "string", description: "snapshot: id da janela (0x...) p/ capturar SÓ ela, mesmo sobreposta" },
+      focus: { type: "boolean", description: "type/key com window: true ativa a janela antes (rouba foco, opt-in); default false digita em segundo plano sem focar" },
       dwellMs: { type: "number", description: "vcursor-hover: pausa no alvo p/ apps reagirem ao hover (default 900, máx 5000)" },
       style: { type: "string", enum: ["ease", "linear"], description: "vcursor-move*: ease cúbica do navegador (default) ou linear contínuo" },
       width: { type: "number", description: "snapshot: largura alvo px (default 1280)" },
@@ -199,6 +247,34 @@ reg("cv_desktop", {
         const wins = await listWindows(s);
         return devOut({ summary: `${wins.length} janela(s) no desktop ${s.session}`, data: { action, session: s.session, windows: wins }, telemetry: { execution_time_ms: Date.now() - t0 } });
       }
+      if (action === "apps") {
+        const installed = parseDesktopApps();
+        const wins = await listWindows(s);
+        const winInfo = [];
+        for (const w of wins.slice(0, 30)) {
+          let cls = "";
+          if (s.session === "x11" && s.caps.xdotool && w.id) {
+            try { const r = await exec("xdotool", ["getwindowclassname", String(w.id)], { timeout: 4000, env: xenv(s) }); cls = (r.so || "").trim(); } catch {}
+          }
+          winInfo.push({ ...w, class: cls });
+        }
+        const apps = installed.map((a) => {
+          const eb = (a.execBase || "").toLowerCase();
+          const ws = winInfo.filter((w) => {
+            const c = String(w.class || "").toLowerCase();
+            const t = String(w.title || "").toLowerCase();
+            return (c && eb && (c.includes(eb) || eb.includes(c))) || t.includes(a.name.toLowerCase());
+          });
+          return { ...a, running: ws.length > 0, windows: ws.map((w) => ({ id: w.id, title: w.title })) };
+        });
+        const running = apps.filter((a) => a.running);
+        const shown = a.onlyRunning ? running : apps;
+        return devOut({
+          summary: `${apps.length} app(s) instalado(s), ${running.length} com janela aberta${running.length ? ` (${running.map((a) => a.name).slice(0, 8).join(", ")}${running.length > 8 ? "…" : ""})` : ""} — REUSE as abertas; janela nova nasce na frente por padrão`,
+          data: { action, totalInstalled: apps.length, totalRunning: running.length, apps: shown.slice(0, 300) },
+          telemetry: { execution_time_ms: Date.now() - t0 },
+        });
+      }
       if (action === "pointer") {
         if (s.session !== "x11" || !s.caps.xdotool) return fail(`pointer exige X11+xdotool (sessão ${s.session})`, { capabilities: s.caps });
         const r = await exec("xdotool", ["getmouselocation", "--shell"], { timeout: 8000, env: xenv(s) });
@@ -230,7 +306,7 @@ reg("cv_desktop", {
         const out = a.out ? String(a.out) : join(tmpdir(), `canivete-snap-${ts}.${fmt}`);
         // Caminho rápido (medido: ~75ms vs ~420ms do PNG+ffmpeg): scrot já captura em
         // JPEG e gera o thumbnail escalado num processo só. Vale p/ tela cheia em jpg.
-        if (s.session === "x11" && s.caps.scrot && fmt === "jpg" && !a.window) {
+        if (s.session === "x11" && s.caps.scrot && fmt === "jpg" && !a.window && !a.wid) {
           const geo0 = await geometry(s);
           const pct = geo0 ? Math.min(100, Math.max(1, Math.round((width * 100) / geo0.width))) : 100;
           const scrotQ = Math.min(98, Math.max(30, 100 - (quality - 1) * 3));
@@ -250,15 +326,23 @@ reg("cv_desktop", {
         let shot = null;
         if (s.session === "x11" && s.caps.scrot) {
           const baseArgs = [];
-          if (a.window === "focused") baseArgs.push("-u");
-          else if (a.window) {
-            const wins = await listWindows(s);
-            const hit = wins.find((w) => String(w.title || "").toLowerCase().includes(String(a.window).toLowerCase()));
-            if (hit && Number.isFinite(hit.x)) baseArgs.push("-a", `${hit.x},${hit.y},${hit.w},${hit.h}`);
+          if (a.wid && !/^0x[0-9a-fA-F]+$/.test(String(a.wid))) return fail(`wid inválido: ${String(a.wid).slice(0, 40)} (use o id 0x... de cv_desktop windows)`);
+          if (a.wid) {
+            // janela sobreposta: scrot -w devolve quem está por cima; o caminho certo é
+            // o pixmap do servidor via Composite (helper, redirect temporário+restaura)
+            const r = await vcCall(s, { cmd: "capture", wid: String(a.wid), out: rawPng }, 30000);
+            shot = r.ok ? { code: 0, se: "" } : { code: 1, se: r.error || "capture composite falhou" };
+          } else {
+            if (a.window === "focused") baseArgs.push("-u");
+            else if (a.window) {
+              const wins = await listWindows(s);
+              const hit = wins.find((w) => String(w.title || "").toLowerCase().includes(String(a.window).toLowerCase()));
+              if (hit && Number.isFinite(hit.x)) baseArgs.push("-a", `${hit.x},${hit.y},${hit.w},${hit.h}`);
+            }
+            shot = await exec("scrot", ["--pointer", ...baseArgs, rawPng], { timeout: 20000, env: xenv(s) });
+            if (shot.code !== 0) shot = await exec("scrot", [...baseArgs, rawPng], { timeout: 20000, env: xenv(s) });
+            if (shot.code !== 0 && baseArgs.length) shot = await exec("scrot", [rawPng], { timeout: 20000, env: xenv(s) });
           }
-          shot = await exec("scrot", ["--pointer", ...baseArgs, rawPng], { timeout: 20000, env: xenv(s) });
-          if (shot.code !== 0) shot = await exec("scrot", [...baseArgs, rawPng], { timeout: 20000, env: xenv(s) });
-          if (shot.code !== 0 && baseArgs.length) shot = await exec("scrot", [rawPng], { timeout: 20000, env: xenv(s) });
         } else if (s.session === "wayland" && s.caps.grim) {
           shot = await exec("grim", [rawPng], { timeout: 20000 });
         } else return fail(`snapshot indisponível nesta sessão (${s.session}) — instale scrot (X11) ou grim (Wayland)`, { capabilities: s.caps });
@@ -384,19 +468,23 @@ reg("cv_desktop", {
           // cada linha vira uma invocação própria unida por && num único bash -lc.
           const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
           const parts = [];
+          let wid = null;
           if (a.window) {
-            const wid = await findWindowIdWait(s, a.window);
+            wid = await findWindowIdWait(s, a.window);
             if (!wid) return fail(`janela "${a.window}" não encontrada em 6s — type abortado (nada digitado)`, { window: a.window });
-            parts.push(`xdotool windowactivate --sync ${wid}`);
+            // SEM focus:true, digita em segundo plano (--window): a janela do dono
+            // continua ativa e nada é sobreposto/roubado. focus:true é a exceção opt-in.
+            if (a.focus) parts.push(`xdotool windowactivate --sync ${wid}`);
           }
+          const tgt = wid && !a.focus ? ` --window ${wid}` : "";
           const lines = String(a.text).split(/\r?\n/).slice(0, 200);
           lines.forEach((ln, i) => {
-            if (i > 0) parts.push("xdotool key --clearmodifiers Return");
-            if (ln) parts.push(`xdotool type --clearmodifiers --delay 2 -- ${q(ln.slice(0, 4000))}`);
+            if (i > 0) parts.push(`xdotool key${tgt} --clearmodifiers Return`);
+            if (ln) parts.push(`xdotool type${tgt} --clearmodifiers --delay 2 -- ${q(ln.slice(0, 4000))}`);
           });
           if (!parts.length) parts.push("true");
           r = await exec("bash", ["-lc", parts.join(" && ")], { timeout: 30000, env });
-          if (r.code === 0 && a.window) {
+          if (r.code === 0 && a.window && a.focus) {
             const aw = await activeWindow(s);
             if (aw && !aw.toLowerCase().includes(String(a.window).toLowerCase()))
               return fail(`type executado mas foco conferido divergiu (ativa: "${aw}") — revise antes de redigitar`, { window: a.window, activeWindow: aw });
@@ -404,12 +492,13 @@ reg("cv_desktop", {
         } else if (action === "key") {
           if (!a.key || !KEY_RE.test(String(a.key))) return fail(`key inválida (use nome xdotool: Return, ctrl+s, alt+Tab): ${String(a.key || "").slice(0, 60)}`);
           const chain = [];
+          let kwid = null;
           if (a.window) {
-            const wid = await findWindowIdWait(s, a.window);
-            if (!wid) return fail(`janela "${a.window}" não encontrada em 6s — key abortada (nada pressionado)`, { window: a.window });
-            chain.push("windowactivate", "--sync", wid);
+            kwid = await findWindowIdWait(s, a.window);
+            if (!kwid) return fail(`janela "${a.window}" não encontrada em 6s — key abortada (nada pressionado)`, { window: a.window });
+            if (a.focus) chain.push("windowactivate", "--sync", kwid);
           }
-          chain.push("key", "--clearmodifiers", String(a.key));
+          chain.push("key", ...(kwid && !a.focus ? ["--window", kwid] : []), "--clearmodifiers", String(a.key));
           r = await exec("xdotool", chain, { timeout: 8000, env });
         } else return fail(`action "${action}" não suportada`);
         if (r.code !== 0) return fail(`${action} falhou: ${(r.se || r.error || "").trim().slice(0, 200)}`);
