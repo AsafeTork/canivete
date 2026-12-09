@@ -2,10 +2,11 @@
 // X11 via xdotool/wmctrl/scrot; Wayland via ydotool/wtype/grim quando presente.
 // Se o backend da sessão não tiver binário, a tool falha claro com o que instalar —
 // nunca finge que clicou. Coordenadas validadas contra a geometria do display.
-import { spawnSync } from "node:child_process";
+import { spawnSync, spawn } from "node:child_process";
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { tmpdir, homedir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { reg, devOut, exec } from "./ctx.mjs";
 
 const KEY_RE = /^[A-Za-z0-9_+\-. ]{1,60}$/;
@@ -51,6 +52,49 @@ function sessionInfo() {
 
 const xenv = (s) => ({ DISPLAY: s.display, ...(s.auth ? { XAUTHORITY: s.auth } : {}) });
 
+// Cursor virtual (2º cursor, como o do navegador): helper X11 persistente
+// (scripts/desktop-cursor.py) desenha a própria seta, desliza suave (ease cúbica) e
+// clica via XSendEvent — o cursor real do dono nunca se move.
+let vcChild = null, vcBuf = "", vcWaiter = null, vcChain = Promise.resolve();
+function vcStart(s) {
+  if (vcChild) return vcChild;
+  const script = join(dirname(fileURLToPath(import.meta.url)), "../../scripts/desktop-cursor.py");
+  const pylib = join(homedir(), ".local/share/canivete/pylib");
+  const env = { ...process.env, DISPLAY: s.display, ...(s.auth ? { XAUTHORITY: s.auth } : {}), PYTHONPATH: [pylib, process.env.PYTHONPATH || ""].filter(Boolean).join(":") };
+  const child = spawn("python3", [script], { env, stdio: ["pipe", "pipe", "pipe"] });
+  vcChild = child; vcBuf = "";
+  child.stdout.on("data", (d) => {
+    vcBuf += d;
+    let i;
+    while ((i = vcBuf.indexOf("\n")) >= 0) {
+      const line = vcBuf.slice(0, i).trim();
+      vcBuf = vcBuf.slice(i + 1);
+      if (!line) continue;
+      try { const msg = JSON.parse(line); if (vcWaiter) { const w = vcWaiter; vcWaiter = null; w(msg); } } catch {}
+    }
+  });
+  child.stderr.on("data", () => {});
+  const reset = () => { if (vcChild === child) vcChild = null; if (vcWaiter) { const w = vcWaiter; vcWaiter = null; w({ ok: false, error: "helper do cursor virtual encerrou" }); } };
+  child.on("close", reset);
+  child.on("error", reset);
+  return child;
+}
+function vcCall(s, cmd, timeoutMs = 20000) {
+  const run = async () => {
+    const child = vcStart(s);
+    return await new Promise((resolve) => {
+      let settled = false;
+      const done = (v) => { if (!settled) { settled = true; resolve(v); } };
+      const timer = setTimeout(() => done({ ok: false, error: `cursor virtual sem resposta em ${timeoutMs}ms` }), timeoutMs);
+      vcWaiter = (msg) => { clearTimeout(timer); done(msg); };
+      try { child.stdin.write(JSON.stringify(cmd) + "\n"); } catch (e) { clearTimeout(timer); done({ ok: false, error: String(e && e.message ? e.message : e) }); }
+    });
+  };
+  const p = vcChain.then(run, run);
+  vcChain = p.catch(() => {});
+  return p;
+}
+
 async function geometry(s) {
   if (s.session !== "x11") return null;
   const r = await exec("xdotool", ["getdisplaygeometry"], { timeout: 8000, env: xenv(s) });
@@ -83,11 +127,12 @@ async function listWindows(s) {
 }
 
 reg("cv_desktop", {
-  description: "Controla o PC inteiro do dono (X11/Wayland universal): status|windows|activate|screenshot|snapshot|click|move|drag|scroll|type|key|pointer|wait. snapshot = captura otimizada (janela ou tela, escala+JPEG, ms medido); screenshot = PNG tela cheia. Clique valida coordenadas. Ex: {action:\"snapshot\",width:1280} {action:\"click\",x:400,y:300}.",
+  description: "Controla o PC inteiro do dono (X11/Wayland universal): status|windows|activate|screenshot|snapshot|click|move|drag|scroll|type|key|pointer|wait|vcursor-*. vcursor = 2º cursor virtual (desliza suave e clica via XSendEvent SEM mover o cursor real do dono). snapshot = captura otimizada (janela ou tela, escala+JPEG, ms medido); screenshot = PNG tela cheia. Clique valida coordenadas. Ex: {action:\"vcursor-click\",x:960,y:540}.",
   inputSchema: {
     type: "object",
     properties: {
-      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait"], default: "status" },
+      action: { type: "string", enum: ["status", "windows", "activate", "screenshot", "snapshot", "click", "move", "drag", "scroll", "type", "key", "pointer", "wait", "vcursor-status", "vcursor-move", "vcursor-click", "vcursor-hide"], default: "status" },
+      durationMs: { type: "number", description: "vcursor-*: duração do deslize suave (default proporcional à distância)" },
       width: { type: "number", description: "snapshot: largura alvo px (default 1280)" },
       format: { type: "string", enum: ["jpg", "png"], description: "snapshot: formato (default jpg)" },
       quality: { type: "number", description: "snapshot jpg: qualidade ffmpeg 1-31 menor=melhor (default 4)" },
@@ -202,7 +247,33 @@ reg("cv_desktop", {
         const active = await activeWindow(s);
         return devOut({ summary: `janela ativada: ${active || a.window}`, data: { action, activeWindow: active }, telemetry: { execution_time_ms: Date.now() - t0 } });
       }
-      // --- ações que movem mouse/teclado ---
+      if (action.startsWith("vcursor-")) {
+        if (s.session !== "x11") return fail(`cursor virtual exige X11 (sessão ${s.session}); em Wayland o cursor é do compositor`, { capabilities: s.caps });
+        const dur = Number.isFinite(Number(a.durationMs)) && a.durationMs !== undefined ? Math.min(Math.max(Math.round(Number(a.durationMs)), 0), 3000) : undefined;
+        if (action === "vcursor-status" || action === "vcursor-hide") {
+          const r = await vcCall(s, { cmd: action === "vcursor-hide" ? "hide" : "status" });
+          if (!r.ok) return fail(`cursor virtual indisponível: ${r.error || "?"} (python-xlib em ~/.local/share/canivete/pylib)`);
+          return devOut({ summary: `cursor virtual em (${r.pos.x},${r.pos.y})${r.visible ? " visível" : " oculto"} — cursor real em (${r.real.x},${r.real.y}) intocado`, data: { action, pos: r.pos, visible: !!r.visible, real: r.real }, telemetry: { execution_time_ms: Date.now() - t0 } });
+        }
+        const geo = await geometry(s);
+        const vx = Math.round(Number(a.x)), vy = Math.round(Number(a.y));
+        if (!Number.isFinite(vx) || !Number.isFinite(vy)) return fail(`${action} exige x e y`);
+        if (!inBounds(geo, vx, vy)) return fail(`coordenada (${vx},${vy}) fora do display ${geo ? `${geo.width}x${geo.height}` : "?"}`);
+        if (action === "vcursor-move") {
+          const r = await vcCall(s, { cmd: "move", x: vx, y: vy, ...(dur !== undefined ? { durationMs: dur } : {}) });
+          if (!r.ok) return fail(`cursor virtual não deslizou: ${r.error || "?"}`);
+          return devOut({ summary: `cursor virtual deslizou suave p/ (${vx},${vy}) em ${r.durationMs}ms — seu cursor real segue em (${r.real.x},${r.real.y}), parado`, data: { action, pos: r.pos, durationMs: r.durationMs, real: r.real }, telemetry: { execution_time_ms: Date.now() - t0 } });
+        }
+        const btn = [1, 2, 3].includes(a.button) ? a.button : 1;
+        const r = await vcCall(s, { cmd: "click", x: vx, y: vy, button: btn, double: !!a.double, ...(dur !== undefined ? { durationMs: dur } : {}) });
+        if (!r.ok) return fail(`clique virtual falhou: ${r.error || "?"}`);
+        return devOut({
+          summary: `clique VIRTUAL em (${vx},${vy}) via ${r.method} na janela "${(r.target && r.target.title) || "?"} — seu cursor real NÃO se moveu (${r.realBefore.x},${r.realBefore.y} → ${r.realAfter.x},${r.realAfter.y})`,
+          data: { action, pos: r.pos, durationMs: r.durationMs, method: r.method, target: r.target, realBefore: r.realBefore, realAfter: r.realAfter, realMoved: !!r.realMoved },
+          telemetry: { execution_time_ms: Date.now() - t0 },
+        });
+      }
+      // --- ações que movem mouse/teclado (cursor REAL) ---
       const geo = await geometry(s);
       const coords = [a.x, a.y].map((v) => (v === undefined ? null : Math.round(Number(v))));
       if (["click", "move", "scroll"].includes(action) && (coords[0] == null || coords[1] == null || Number.isNaN(coords[0]) || Number.isNaN(coords[1])))

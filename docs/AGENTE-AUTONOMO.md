@@ -73,6 +73,12 @@ O `snapshot` é a captura otimizada p/ o agente ver rápido: tela cheia, janela 
 (`-u`) ou por título (geometria via `wmctrl` + `scrot -a`), com cursor, escalada por
 ffmpeg p/ `width` (default 1280) em JPEG — devolve arquivo, bytes e `ms` medidos.
 O `screenshot` continua sendo o PNG tela-cheia sem escala.
+Cursor virtual (`vcursor-*`, helper `scripts/desktop-cursor.py`, X11): seta lime
+**mesmo desenho** do cursor do navegador (`#c2ff3d`, contorno preto) deslizando com
+ease cúbica como prévia. O **clique** usa o cursor real via XTest — glide suave até o
+alvo (hover/enter de verdade), botão, anel de pulso lime no ponto, e warp de volta
+exata à posição que o dono tinha deixado; a seta desenhada sozinha não tem essa
+significância (apps ignoram hover sintético). `vcursor-hide` recolhe a seta.
 Coordenadas são validadas contra a geometria do display. X11 usa
 `xdotool`/`wmctrl`/`scrot`; Wayland exige `ydotool`/`wtype`/`grim` — sem o binário a
 tool falha dizendo o que instalar, nunca finge o clique.
