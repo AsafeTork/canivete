@@ -279,50 +279,44 @@ def main():
 
     owner_track = [None]
 
-    def track_owner():
-        # Retângulo (no root) da MOLDURA da janela ativa do dono (pai no root):
-        # título/bordas contam como cobertos — só o miolo do cliente não basta.
+    def track_owner(force=False):
+        # Retângulo da MOLDURA da janela do dono capturada no início da ação: mesmo
+        # se ele minimizá-la no meio (foco muda), o rastreio continua nela — minimizada
+        # ela deixa de cobrir (map_state) e a seta volta a aparecer atrás.
         try:
-            fid = focus_id()
+            cur = owner_track[0]
+            fid = cur[0] if (cur and not force) else focus_id()
             if not fid:
                 owner_track[0] = None
                 return
             hit = find_by_id(fid)
-            if hit:
-                w, ox, oy = hit
-                try:
-                    parent = w.query_tree().parent
-                    if parent is not None and parent.id == root.id:
-                        phit = find_by_id(parent.id)
-                        if phit:
-                            pw, pox, poy = phit
-                            pg = pw.get_geometry()
-                            pat = pw.get_attributes()
-                            owner_track[0] = (
-                                pox,
-                                poy,
-                                pg.width + 2 * pg.border_width,
-                                pg.height + 2 * pg.border_width,
-                                pat.map_state == X.IsViewable,
-                            )
-                            return
-                except Exception:
-                    pass
-                g = w.get_geometry()
-                at = w.get_attributes()
-                owner_track[0] = (
-                    ox,
-                    oy,
-                    g.width + 2 * g.border_width,
-                    g.height + 2 * g.border_width,
-                    at.map_state == X.IsViewable,
-                )
+            if not hit:
+                owner_track[0] = None
+                return
+            w, ox, oy = hit
+            try:
+                parent = w.query_tree().parent
+                if parent is not None and parent.id == root.id:
+                    phit = find_by_id(parent.id)
+                    if phit:
+                        pw, pox, poy = phit
+                        pg = pw.get_geometry()
+                        pat = pw.get_attributes()
+                        owner_track[0] = (fid, pox, poy, pg.width + 2 * pg.border_width,
+                                          pg.height + 2 * pg.border_width, pat.map_state == X.IsViewable)
+                        return
+            except Exception:
+                pass
+            g = w.get_geometry()
+            at = w.get_attributes()
+            owner_track[0] = (fid, ox, oy, g.width + 2 * g.border_width,
+                              g.height + 2 * g.border_width, at.map_state == X.IsViewable)
         except Exception:
             pass
 
     def covered(x, y):
         t = owner_track[0]
-        return bool(t and t[4] and t[0] <= x < t[0] + t[2] and t[1] <= y < t[1] + t[3])
+        return bool(t and t[5] and t[1] <= x < t[1] + t[3] and t[2] <= y < t[2] + t[4])
 
     def park():
         try:
@@ -341,7 +335,7 @@ def main():
             show()
         else:
             park()
-        track_owner()
+        track_owner(force=True)
         parked = not show_cursor
         for i in range(1, steps + 1):
             t = i / steps
