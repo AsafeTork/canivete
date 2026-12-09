@@ -18,7 +18,7 @@ from Xlib.ext import shape, composite
 # seta SVG 34px, fill #c2ff3d, stroke #0b0b0b, glide cubic-bezier(.2,.8,.2,1).
 W, H = 40, 40  # janela maior que a seta (34) p/ o halo caber sem clipar em fragmentos
 TIP = (5, 3)  # ponta da seta dentro da janela (o clique mira aqui)
-ARROW = [(5, 3), (5, 25), (12, 19), (16, 27), (20, 26), (16, 18), (23, 18)]
+ARROW = [(5, 3), (5, 25), (9, 19), (12, 27), (14, 26), (12, 18), (16, 18)]  # estreita (60% da largura), legível
 IBEAM = [
     (12, 2),
     (22, 2),
@@ -112,7 +112,7 @@ def main():
         cpm = root.create_pixmap(W, H, screen.root_depth)
         gc_lime = cpm.create_gc(foreground=lime_px, background=black)
         cpm.fill_poly(gc_lime, 1, X.CoordModeOrigin, pts)
-        gc_out = cpm.create_gc(foreground=black, background=lime_px, line_width=2)
+        gc_out = cpm.create_gc(foreground=black, background=lime_px, line_width=(3 if sname == "arrow" else 2))
         cpm.poly_line(gc_out, X.CoordModeOrigin, pts + [pts[0]])
         shape_pms[sname] = (cpm, mpm)
     color_pm, mask_pm = shape_pms["arrow"]
@@ -296,49 +296,60 @@ def main():
         ) else park()
 
     owner_track = [None]
+    focus_track = [None]
+
+    def rect_for_id(wid_int):
+        hit = find_by_id(wid_int)
+        if not hit:
+            return None
+        w, ox, oy = hit
+        try:
+            parent = w.query_tree().parent
+            if parent is not None and parent.id == root.id:
+                phit = find_by_id(parent.id)
+                if phit:
+                    pw, pox, poy = phit
+                    pg = pw.get_geometry()
+                    pat = pw.get_attributes()
+                    return (wid_int, pox, poy, pg.width + 2 * pg.border_width,
+                            pg.height + 2 * pg.border_width, pat.map_state == X.IsViewable, pw, True)
+        except Exception:
+            pass
+        g = w.get_geometry()
+        at = w.get_attributes()
+        return (wid_int, ox, oy, g.width + 2 * g.border_width,
+                g.height + 2 * g.border_width, at.map_state == X.IsViewable, w, False)
 
     def track_owner(force=False):
-        # Retângulo da MOLDURA da janela do dono capturada no início da ação: mesmo
-        # se ele minimizá-la no meio (foco muda), o rastreio continua nela — minimizada
-        # ela deixa de cobrir (map_state) e a seta volta a aparecer atrás.
+        # Janela principal do dono (fixa por id nesta ação); minimizada -> map_state
+        # falso e ela deixa de cobrir (seta volta a aparecer atrás dela).
         try:
             cur = owner_track[0]
             fid = cur[0] if (cur and not force) else focus_id()
             if not fid:
                 owner_track[0] = None
                 return
-            hit = find_by_id(fid)
-            if not hit:
-                owner_track[0] = None
-                return
-            w, ox, oy = hit
-            try:
-                parent = w.query_tree().parent
-                if parent is not None and parent.id == root.id:
-                    phit = find_by_id(parent.id)
-                    if phit:
-                        pw, pox, poy = phit
-                        pg = pw.get_geometry()
-                        pat = pw.get_attributes()
-                        owner_track[0] = (fid, pox, poy, pg.width + 2 * pg.border_width,
-                                          pg.height + 2 * pg.border_width, pat.map_state == X.IsViewable, pw, True)
-                        return
-            except Exception:
-                pass
-            g = w.get_geometry()
-            at = w.get_attributes()
-            owner_track[0] = (fid, ox, oy, g.width + 2 * g.border_width,
-                              g.height + 2 * g.border_width, at.map_state == X.IsViewable, w, False)
+            owner_track[0] = rect_for_id(fid)
         except Exception:
             pass
 
     def covered(x, y):
-        t = owner_track[0]
-        return bool(t and t[5] and t[1] <= x < t[1] + t[3] and t[2] <= y < t[2] + t[4])
+        # Cobre se o ponto estiver sob a janela principal OU sob a focada agora —
+        # foco trocado no meio do glide nunca expõe a seta por cima.
+        for t in (owner_track[0], focus_track[0]):
+            if t and t[5] and t[1] <= x < t[1] + t[3] and t[2] <= y < t[2] + t[4]:
+                return True
+        return False
 
     def refresh_owner():
-        # Por frame durante o glide: relê a geometria da moldura cacheada (2 X calls)
-        # p/ a decisão de cobertura nunca usar retângulo vencido na borda.
+        try:
+            fid = focus_id()
+            if fid and (not focus_track[0] or focus_track[0][0] != fid):
+                r = rect_for_id(fid)
+                if r:
+                    focus_track[0] = r
+        except Exception:
+            pass
         t = owner_track[0]
         if t and len(t) > 7 and t[7] and t[6] is not None:
             try:
