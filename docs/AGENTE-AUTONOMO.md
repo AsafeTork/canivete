@@ -82,8 +82,10 @@ tool falha dizendo o que instalar, nunca finge o clique.
 Além de tap/text/key/swipe/open/install/pull/push/wake: `longpress`, `drag`,
 `keycombo`, `intent` (deeplink `am start` validado), `shell` arbitrário no device,
 `logcat {lines,filter}`, `ls`/`cat`, `getprop`, `settings get|put|list`,
-`permissions`/`grant`, `enable`/`disable`, `forward`/`forward-remove`, `clipset`.
-Screenshot ganha `scale` (ffmpeg) p/ caber no contexto. Sem device, o erro continua
+`permissions`/`grant`, `enable`/`disable`, `forward`/`forward-remove`, `clipset`,
+`wm size|density` (get/set/reset), `appops` get/set, `content query`.
+Screenshot usa `exec-out screencap -p` (PNG direto, 1 RTT sem arquivo no device,
+fallback p/ write+pull) e ganha `scale` (ffmpeg) p/ caber no contexto. Sem device, o erro continua
 acionável com os passos de pareamento e **alarma o dono** (`notify-send` na mesa +
 linha em `~/.config/canivete/alerts.jsonl`, throttle de 5 min por título).
 
