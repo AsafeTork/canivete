@@ -350,13 +350,17 @@ async function handle(cmd, a = {}) {
       const list = all.slice(0, 12).map((x) => `${x.id}:"${(x.title || x.url || "").slice(0, 60)}`).join(" | ");
       throw new Error(`nenhuma aba casa ${a.tab ? `"${String(a.tab).slice(0, 60)}"` : "(sem tab/tabId)"} (abas: ${list || "nenhuma"})`);
     }
-    try {
-      await chrome.tabs.update(t.id, { active: true });
-    } catch (e) {
-      if (isNoTabErr(e)) throw new Error("aba fechou no meio da ação — reliste tabs");
-      throw new Error("ativar aba falhou: " + String(e?.message || e).slice(0, 120));
-    }
+    // SEM focused:true, activate só RESOLVE o alvo (não troca a aba ativa do dono).
+    // Trocar a aba ativa é ação de primeiro plano: exige pedido explícito (focused).
     const focused = a.focused === true || a.focus === true;
+    if (focused) {
+      try {
+        await chrome.tabs.update(t.id, { active: true });
+      } catch (e) {
+        if (isNoTabErr(e)) throw new Error("aba fechou no meio da ação — reliste tabs");
+        throw new Error("ativar aba falhou: " + String(e?.message || e).slice(0, 120));
+      }
+    }
     if (focused) {
       try {
         await chrome.windows.update(t.windowId, { focused: true });
