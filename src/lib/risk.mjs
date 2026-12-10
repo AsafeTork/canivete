@@ -37,14 +37,24 @@ function isReadOnlySql(js) {
   return !SQL_WRITE_STMT.test(s);
 }
 
-// Allowlist: navegação simples em whats.web e magalu ≠ ação destrutiva.
-// Login no whats.web/magalu é leitura/navegação, NÃO exfiltra senha.
+// Navegação simples (goto/click) em https, sem fill/type de senha e sem verbo
+// transacional ≠ ação destrutiva — critério UNIVERSAL por semântica da ação, sem
+// lista de domínios. Os hosts históricos abaixo seguem low pelo mesmo caminho.
 const ALLOWLIST_DOMAINS = ["whatsapp.com", "web.whatsapp.com", "whats.web", "magalu.com.br", "www.magalu.com.br"];
 
 function isAllowlistURL(url) {
   if (!url) return false;
   const u = String(url).toLowerCase();
   return ALLOWLIST_DOMAINS.some((d) => u.includes(d));
+}
+
+function isSimpleNav(a, blob) {
+  const act = String(a?.action || a?.cmd || "").replace(/^tab\./, "");
+  if (!["goto", "back", "forward", "reload", "click", "cursor", "scroll", "waittext"].includes(act)) return false;
+  if (!/^https:\/\//i.test(String(a?.url || ""))) return false;
+  if (/type\s*=\s*["']?password|#password|\bsenha\b/i.test(blob)) return false;
+  if (/pag(?:ar|amento)|checkout|transfer|boleto|resolv.*pag/i.test(blob)) return false;
+  return true;
 }
 
 // Bypass do allowlist só p/ sinais reais — "senha" isolado ("Entrar sem senha") NÃO sai do allowlist.
@@ -86,8 +96,10 @@ export function riskOf(a = {}) {
     if (["click", "fill", "type", "select", "press", "evaluate"].includes(a.action)) return "medium";
     return "low";
   }
-  // Allowlist: navegação simples em whats.web + magalu (leitura, não transação).
-  // Login no whats.web/magalu é leitura; NÃO exfiltra senha.
+  // Navegação simples (goto/click) sem fill de senha nem verbo transacional = low,
+  // em QUALQUER domínio https — critério universal; hosts da allowlist seguem o
+  // mesmo caminho (sem lista de domínios no caminho crítico).
+  if (isSimpleNav(a, blob) && !ALLOWLIST_BYPASS.test(blob)) return "low";
   if (isAllowlistURL(a.url) && !ALLOWLIST_BYPASS.test(blob)) return "low";
   // #43b: evaluate com SQL read-only (SELECT/WITH/...) nunca é high POR MOTIVO SQL
   // (SELECT não destrói; outros sinais — senha/pagar/rm — continuam classificados).

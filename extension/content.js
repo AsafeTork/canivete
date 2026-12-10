@@ -1789,6 +1789,23 @@ function ubFindVirt(hintSel) {
       if (h) push(h);
     } catch {}
   }
+  // UNIVERSAL primeiro: ancestral rolável com overflow (sinal de página). A lista
+  // nomeada abaixo é só hint (pane-side/chat-list de apps de chat), nunca pré-requisito.
+  if (out.length < 3) {
+    try {
+      document.querySelectorAll("div,ul").forEach((el) => {
+        if (out.length >= 1 || out.includes(el)) return;
+        let st = null;
+        try { st = getComputedStyle(el); } catch { return; }
+        const ov = ((st && st.overflowY) || "") + " " + ((st && st.overflow) || "");
+        if (!/auto|scroll/i.test(ov)) return;
+        try {
+          const maxH = innerHeight > 0 ? innerHeight * 0.95 : Infinity;
+          if (el.scrollHeight > el.clientHeight + 40 && el.clientHeight > 100 && el.clientHeight < maxH) push(el);
+        } catch {}
+      });
+    } catch {}
+  }
   const known = ['#pane-side', '[data-testid="chat-list"]', '[role="list"]', '[role="grid"]', '[role="rowgroup"]', 'div[role="list"]'];
   for (const s of known) {
     try { document.querySelectorAll(s).forEach(push); } catch {}
@@ -2929,7 +2946,9 @@ function ubElemPickStart(opts) {
   }
 }
 // Contexto geral da página (identidade + estrutura): 1 função reusada por overview/read.
-// Identidade: avatar/conta no header/nav (qualquer serviço), metas sociais e JSON-LD.
+// UNIVERSAL: sinais de página (posição/forma/ARIA), nunca nome de serviço.
+// Identidade = cluster clicável no canto do banner/header com <img> de nome acessível
+// (avatar do dono); fallback JSON-LD. Hints atuais (Google Account etc.) só reforçam.
 function ubPageContext() {
   const pick = (sel, attr) => {
     try {
@@ -2939,21 +2958,44 @@ function ubPageContext() {
     } catch { return ""; }
   };
   let who = "";
-  const whoSels = [
-    'a[aria-label*="Google Account" i] img[alt]',
-    'a[aria-label*="Google Account" i]',
-    '[data-testid*="avatar" i] img[alt]',
-    '[aria-label*="avatar" i][alt]',
-    '[aria-label*="profile" i][alt]',
-    'header img[alt*="@"], nav img[alt*="@"]',
-    '[data-testid*="user" i] img[alt]',
-  ];
-  for (const sel of whoSels) {
-    const v = pick(sel, "alt") || pick(sel, "aria-label") || pick(sel, "title");
-    if (v) { who = v; break; }
+  try {
+    const zones = [...document.querySelectorAll("header, nav, [role=banner], [role=navigation]")];
+    let best = null;
+    for (const z of zones.slice(0, 3)) {
+      const vr = z.getBoundingClientRect();
+      if (!vr.width || !vr.height) continue;
+      for (const img of z.querySelectorAll("img[alt], [aria-label] img[alt], a[aria-label], button[aria-label]")) {
+        const lab = String(img.getAttribute("alt") || img.getAttribute("aria-label") || img.closest("[aria-label]")?.getAttribute("aria-label") || "").replace(/\s+/g, " ").trim();
+        if (!lab || lab.length > 80) continue;
+        const r = (img.closest("a,button,[role=button]") || img).getBoundingClientRect();
+        if (!r.width || !r.height) continue;
+        const right = (r.right - vr.left) / Math.max(1, vr.width);
+        const looksAvatar = Math.abs(r.width - r.height) < Math.max(8, r.width * 0.35) &&
+          (lab.includes("@") || lab.split(" ").length >= 2);
+        const score = (right > 0.72 ? 2 : 0) + (looksAvatar ? 2 : 0) + (lab.includes("@") ? 1 : 0);
+        if (score >= 3 && (!best || score > best.score)) best = { score, lab };
+      }
+      if (best) break;
+    }
+    if (best) who = best.lab.slice(0, 60);
+  } catch {}
+  if (!who) {
+    const hints = [
+      'a[aria-label*="Google Account" i] img[alt]',
+      'a[aria-label*="Google Account" i]',
+      '[data-testid*="avatar" i] img[alt]',
+      '[aria-label*="avatar" i][alt]',
+      '[aria-label*="profile" i][alt]',
+      'header img[alt*="@"]',
+      'nav img[alt*="@"]',
+      '[data-testid*="user" i] img[alt]',
+    ];
+    for (const sel of hints) {
+      const v = pick(sel, "alt") || pick(sel, "aria-label") || pick(sel, "title");
+      if (v) { who = v; break; }
+    }
   }
   if (!who) {
-    // JSON-LD de pessoa/organização quando o avatar não expõe nome
     try {
       for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
         const j = JSON.parse(sc.textContent || "{}");
