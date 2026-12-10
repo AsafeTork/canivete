@@ -1064,6 +1064,9 @@ async function ubTrustedMove(tabId, x, y) {
       return { value: { ok: true, detached: true, tabId: idOff } };
     }
     if (!a.method || !String(a.method).trim()) throw new Error("cdp exige method (ex.: \"Runtime.evaluate\") — ver docs/SKILL.md Observabilidade");
+    // Sem focus:true, métodos que roubam foco do SO são negados nos dois choke points.
+    if (a.focus !== true && /^(Page\.bringToFront|Target\.activateTarget|Emulation\.setFocusEmulationEnabled)$/.test(String(a.method)))
+      throw new Error(`CDP ${a.method} negado por roubar foco (use focus:true explícito se o dono pediu)`);
     if (settings.accessMode === "selected" && (/^Target\./.test(String(a.method)) || /^Page\.navigate/.test(String(a.method)) && !siteAllowed(a.params?.url)))
       throw new Error("CDP não pode abrir outra aba ou navegar fora dos sites escolhidos");
     const id = a.tabId || (await activeTabId());

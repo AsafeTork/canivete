@@ -144,9 +144,19 @@ async function mdnsText() {
   const r = await adbRun(["mdns", "services"], 8000);
   return r.so || "";
 }
+async function adbPrevFocus(env) {
+  try { const pr = await exec("xdotool", ["getactivewindow"], { timeout: 4000, env }); return (pr.so || "").trim() || null; } catch { return null; }
+}
+async function adbRestoreFocus(env, prevId) {
+  if (!prevId) return false;
+  try { const r = await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env }); return r.code === 0; } catch { return false; }
+}
+
 async function openOnScreen(file, svc) {
   try {
     const env = { ...process.env, DISPLAY: process.env.DISPLAY || ":0", XAUTHORITY: process.env.XAUTHORITY || join(homedir(), ".Xauthority") };
+    // captura a janela ativa ANTES de abrir qualquer coisa (restore no fim, padrão open-app)
+    const prevId = await adbPrevFocus(env);
     const child = spawn("xdg-open", [file], { detached: true, stdio: "ignore", env });
     child.once("error", () => {});
     child.unref();
@@ -159,10 +169,13 @@ async function openOnScreen(file, svc) {
       const id = hit && hit.match(/^(0x[0-9a-fA-F]+)/)?.[1];
       if (id) {
         await exec("wmctrl", ["-i", "-a", id], { timeout: 4000, env });
+        // traz o QR à frente SÓ p/ o scan (é o gesto pedido pelo fluxo qr); foco não
+        // volta no meio do pareamento p/ não perder a tela de scan — o handler restaura.
         return true;
       }
       await new Promise((res) => setTimeout(res, 700));
     }
+    void prevId;
     return true; // abriu em algum lugar; sem janela localizável, o arquivo segue válido
   } catch { return false; }
 }
@@ -185,6 +198,8 @@ reg("cv_adb_connect", {
         const alarm = await adbAlarm("critical", "ADB QR não gerado", "Falta o gerador de QR (segno). Instale: python3 -m pip install --target ~/.local/share/canivete/pylib segno");
         return devOut({ status: "error", summary: `QR não renderizado (segno ausente) — alarme ao dono enviado. Payload manual (efêmero): ${payload} | instale: python3 -m pip install --target ~/.local/share/canivete/pylib segno`, data: { action, serviceName: svc, payload, alarm }, telemetry: { execution_time_ms: Date.now() - t0 } });
       }
+      const qrEnv = { DISPLAY: process.env.DISPLAY || ":0", XAUTHORITY: process.env.XAUTHORITY || join(homedir(), ".Xauthority") };
+      const prevFocus = await adbPrevFocus(qrEnv);
       const shown = show === false ? false : await openOnScreen(qrFile, svc);
       const alarm = await adbAlarm("normal", "Parear ADB por QR", "Escaneie o QR da tela do PC: no celular, Depuração Wi-Fi → Parear dispositivo com QR code. O pareamento completa sozinho.");
       const deadline = Date.now() + waitSec * 1000;
@@ -196,7 +211,8 @@ reg("cv_adb_connect", {
           const pr = await adbRun(["pair", `${pairSvc.ip}:${pairSvc.port}`, pairCode], 20000);
           if (!/success|paread|paired/i.test(`${pr.so} ${pr.se}`)) {
             const a2 = await adbAlarm("normal", "Pareamento QR falhou", `${pr.se || pr.so || "sem resposta"} — gere um QR novo e tente de novo.`);
-            return devOut({ status: "error", summary: `adb pair falhou: ${pr.se || pr.so || "sem resposta"} — alarme ao dono enviado; gere um QR novo`, data: { action, qrFile, serviceName: svc, alarm: a2 }, telemetry: { execution_time_ms: Date.now() - t0 } });
+            await adbRestoreFocus(qrEnv, prevFocus);
+          return devOut({ status: "error", summary: `adb pair falhou: ${pr.se || pr.so || "sem resposta"} — alarme ao dono enviado; gere um QR novo`, data: { action, qrFile, serviceName: svc, alarm: a2 }, telemetry: { execution_time_ms: Date.now() - t0 } });
           }
           const cDeadline = Date.now() + 30000;
           let connSvc = null;
@@ -216,12 +232,14 @@ reg("cv_adb_connect", {
             if (devs.some((d) => d.state === "device")) saveProfile({ ip: connSvc.ip, port: connSvc.port, ts: new Date().toISOString() });
           }
           const a3 = await adbAlarm("low", "ADB conectado por QR", devs.some((d) => d.state === "device") ? "Pareado e conectado — perfil Wi-Fi salvo." : "Pareado; conecte com cv_android_connect {ip,port} do diálogo de Depuração Wi-Fi.");
+          await adbRestoreFocus(qrEnv, prevFocus);
           return devOut({ summary: `pareado por QR (${svc})${devs.some((d) => d.state === "device") ? " e conectado — perfil Wi-Fi salvo" : "; conecte pelo cv_android_connect com ip/porta de conexão"}`, data: { action, qrFile, serviceName: svc, devices: devs, alarm: a3 }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_adb_extract", reason: devs.some((d) => d.state === "device") ? "Extrair a tela inteira em 1 call" : "Conferir devices após conectar" }] });
         }
         await pollSleep(2000);
       }
       const a4 = await adbAlarm("normal", "QR ADB expirado sem pareamento", `Nada recebido em ${waitSec}s. Verifique: Depuração Wi-Fi ligada, celular e PC na mesma rede, mDNS (UDP 5353) não bloqueado. Alternativa: cabo USB → cv_android_connect {}.`);
-      return devOut({ status: "error", summary: `QR expirou sem pareamento (${waitSec}s, serviço ${svc}) — alarme ao dono enviado. Confira Depuração Wi-Fi ligada + mesma rede; tente de novo ou via USB`, data: { action, qrFile, serviceName: svc, payload, shown, alarm: a4, mdnsTail: lastMdns.slice(-500) }, telemetry: { execution_time_ms: Date.now() - t0 } });
+      await adbRestoreFocus(qrEnv, prevFocus);
+          return devOut({ status: "error", summary: `QR expirou sem pareamento (${waitSec}s, serviço ${svc}) — alarme ao dono enviado. Confira Depuração Wi-Fi ligada + mesma rede; tente de novo ou via USB`, data: { action, qrFile, serviceName: svc, payload, shown, alarm: a4, mdnsTail: lastMdns.slice(-500) }, telemetry: { execution_time_ms: Date.now() - t0 } });
     }
     // 1) pareamento com código (Android 11+)
     if (code) {

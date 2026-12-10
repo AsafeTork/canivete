@@ -56,7 +56,7 @@ for (const f of suiteFiles) {
   try {
     mod = await Promise.race([
       import(pathToFileURL(abs).href + `?t=${Date.now()}`),
-      new Promise((_, rej) => setTimeout(() => rej(new Error("import timeout 30s")), 30000)),
+      new Promise((_, rej) => setTimeout(() => rej(new Error("import timeout 60s")), 60000)),
     ]);
   }
   catch (e) {

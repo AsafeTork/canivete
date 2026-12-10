@@ -522,6 +522,20 @@ reg("cv_desktop", {
         return fail(`${action} exige x e y`);
       if (["click", "move", "scroll"].includes(action) && !inBounds(geo, coords[0], coords[1]))
         return fail(`coordenada (${coords[0]},${coords[1]}) fora do display ${geo ? `${geo.width}x${geo.height}` : "?"}`, { geometry: geo });
+      // cursor REAL sobre a janela principal/focada do dono só com allowActive
+      // explícito — clique físico levantaria/focaria a janela dela.
+      if (["click", "move", "drag", "scroll"].includes(action) && !a.allowActive) {
+        const hitId = await findWindowId(s, a.window || "");
+        const targetId = hitId || ownerMainId || (await activeWindowId(s));
+        const insideFrame = targetId ? await (async () => {
+          try {
+            const wins = await listWindows(s);
+            const w = wins.find((x) => String(parseInt(x.id, 16)) === String(targetId));
+            return w ? (coords[0] >= (w.x ?? 0) && coords[1] >= (w.y ?? 0) && coords[0] < (w.x ?? 0) + (w.w ?? 0) && coords[1] < (w.y ?? 0) + (w.h ?? 0)) : false;
+          } catch { return false; }
+        })() : false;
+        if (insideFrame) return fail(activeGuardMsg(targetId), { x: coords[0], y: coords[1], protectedWindow: ownerMainId });
+      }
       if (s.session === "x11" && s.caps.xdotool) {
         const env = xenv(s);
         let r;

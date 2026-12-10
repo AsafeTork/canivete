@@ -710,10 +710,21 @@ function ownerRaw(method, params = {}, sessionId, timeout = CDP_TIMEOUT_MS) {
     catch (e) { clearTimeout(t); ownerPend.delete(i); rej(ownerDown(String(e.message || e))); }
   });
 }
+// Métodos CDP que roubam foco do SO: proibidos sem focus:true explícito (opt-in).
+export const CDP_FOCUS_DENY = /^(Page\.bringToFront|Target\.activateTarget|Emulation\.setFocusEmulationEnabled)$/;
+export function cdpFocusDenied(method) {
+  return CDP_FOCUS_DENY.test(String(method || ""));
+}
+
 // Comando CDP em aba do DONO: casa trecho de URL/título em Target.getTargets → attach
 // (flatten, invisível ao dono) → send → detach. match: trecho de URL/título ("" = erro
 // ambíguo se >1 aba — caller cai p/ extensão, que resolve por tabId).
-async function ownerCdpSend(match, method, params = {}) {
+async function ownerCdpSend(match, method, params = {}, opts = {}) {
+  if (cdpFocusDenied(method) && opts.focus !== true) {
+    const e = new Error(`CDP ${method} negado por roubar foco (use focus:true explícito se o dono pediu)`);
+    e.__ownerDown = false;
+    throw e;
+  }
   const trecho = String(match || "").toLowerCase().trim();
   const t0 = Date.now();
   await ownerConnect();

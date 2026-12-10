@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { sleep } from "../core/retry.mjs";
 import { reg, devOut, trimOut } from "./ctx.mjs";
 import { ubEnsure, ubSend, ubConnected, UB_OFF, ubRisk, UB_PORT, ubStats, ubAlertsPending, ubAlertsRead, ubAlertsList, ubAlertsHint, ubResolveProfile, ubListExtensions, UB_TIMEOUT_MS } from "./ubridge.mjs";
-import { ownerCdpSend } from "./cdp.mjs";
+import { ownerCdpSend, cdpFocusDenied } from "./cdp.mjs";
 import { snapLabel as ubSnapLabel, snapRole as ubSnapRole, snapHasBox as ubSnapHasBox, snapInViewport as ubSnapInViewport, snapIsEditable as ubSnapIsEditable, snapBytes as ubSnapBytes, snapFoldKey as ubSnapFoldKey, snapFold as ubSnapFold, snapDedupLinks as ubSnapDedupLinks, ubOverviewSlim } from "../core/snapshot.mjs";
 // recovery sem mudar protocolo: só texto de erro acionável (janela NORMAL, popup, token) + fallback headless
 const UB_REC = "Sem conexão? confira o perfil, popup do Canivete e token ~/.config/canivete/token.txt; p/ abrir um app sem roubar foco use cv_desktop {action:\"apps\"} e depois {action:\"open-app\"} (janela reutilizada/minimizada, nunca por cima da sua)";
@@ -96,24 +96,6 @@ function ubNormProfile(p) {
   const nomes = ubProfileNames();
   const m = ubLabelMap();
   return dirs.find((d) => norm(d) === norm(s)) || (/^\d+$/.test(s) ? dirs.find((d) => d === `Profile ${s}`) : null) || dirs.find((d) => nomes[d] && norm(nomes[d]) === norm(s)) || Object.entries(m).find(([l, d]) => dirs.includes(d) && norm(l) === norm(s))?.[1] || null;
-}
-async function ubOpenAndWait(profileDir, waitMs, wake = false, checkOk = null) { // checkOk: esperar O PERFIL pedido, não "qualquer conexão" (report rmvzvlp3r)
-  const disp = ubResolveDisplay();
-  if (wake) { // Chrome vivo mas OUTRO perfil conectado (report rmvzvlp3r): janela nova do perfil pedido acorda o SW da extensão dele
-    const env = { ...process.env, DISPLAY: disp.display, ...(disp.auth ? { XAUTHORITY: disp.auth } : {}) };
-    spawn(UB_CHROME_BIN, [`--profile-directory=${profileDir}`], { detached: true, stdio: "ignore", env }).unref();
-  } else if (!UB_OWNER_PIDS().length) { // sem Chrome vivo: Singleton de crash atrapalha o boot limpo
-    for (const f of ["SingletonLock", "SingletonCookie", "SingletonSocket"]) { try { unlinkSync(join(UB_CHROME_DIR, f)); } catch {} }
-    const env = { ...process.env, DISPLAY: disp.display, ...(disp.auth ? { XAUTHORITY: disp.auth } : {}), ...(process.env.DBUS_SESSION_BUS_ADDRESS ? {} : { DBUS_SESSION_BUS_ADDRESS: `unix:path=/run/user/${process.getuid()}/bus` }) };
-    spawn(UB_CHROME_BIN, ["--renderer-process-limit=3", "--restore-last-session", `--profile-directory=${profileDir}`], { detached: true, stdio: "ignore", env }).unref();
-  }
-  const t0 = Date.now();
-  while (Date.now() - t0 < waitMs) { // poll com teto (sleep cego proibido)
-    ubEnsure();
-    if (checkOk ? checkOk() : ubConnected()) return { ok: true, ms: Date.now() - t0, display: disp.display, wake };
-    await sleep(700);
-  }
-  return { ok: false, ms: Date.now() - t0, display: disp.display, wake };
 }
 
 // Roteamento por perfil: SE o caller pediu `profile` e ele não casa com nenhuma extensão,
@@ -783,7 +765,7 @@ reg("cv_ubrowser_act", {
     // (toggle off, consentimento pendente, trecho ambíguo) → cai p/ tab.cdp da extensão abaixo.
     if (a.action === "cdp" && !a.off && a.method) {
       try {
-        const oc = await ownerCdpSend(String(a.tab ?? ""), String(a.method), a.params || {});
+        const oc = await ownerCdpSend(String(a.tab ?? ""), String(a.method), a.params || {}, { focus: a.focus === true });
         const res = oc.result ?? null;
         const isEval = /Runtime\.evaluate/i.test(String(a.method));
         const val = isEval && res && typeof res === "object" && res.result ? res.result.value : undefined;
@@ -876,10 +858,10 @@ reg("cv_ubrowser_act", {
     if (a.action === "activate") {
       // aba à frente NO Chrome (contrato u Melhora): tolera d.tab{} (futuro), {tabId,title,url,focused} (bg 1.7.3) ou d plano.
       const tb = (d.tab && typeof d.tab === "object") ? d.tab : d;
-      const focused = typeof d.focused === "boolean" ? d.focused : a.focused !== false && a.focus !== false;
+      const focused = typeof d.focused === "boolean" ? d.focused : (a.focused === true || a.focus === true);
       const where = (tb.title || tb.url) ? `${String(tb.title || "").slice(0, 60)} — ${String(tb.url || "").slice(0, 80)}` : ((tb.tabId ?? tb.id) !== undefined ? `tabId ${tb.tabId ?? tb.id}` : (a.tab ? `"${String(a.tab).slice(0, 40)}"` : "aba alvo"));
       const actNext = [{ tool: "cv_ubrowser_snapshot", reason: "Janela em foco — mapeie controles atualizados" }];
-      return devOut({ summary: `[activate] ok — aba à frente NO Chrome: ${where}${focused ? " + janela em foco" : " (foco preservado por solicitação)"}`, data: { action: "activate", risk, focused, tabId: tb.tabId ?? tb.id ?? d.id, ...(tb.title ? { title: String(tb.title).slice(0, 100) } : {}), ...(tb.url ? { url: String(tb.url).slice(0, 200) } : {}), ...(d.window ? { window: d.window } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 }, next: actNext });
+      return devOut({ summary: `[activate] ok — ${focused ? "aba à frente + janela em foco" : "alvo resolvido SEM trocar a aba ativa"}: ${where}`, data: { action: "activate", risk, focused, tabId: tb.tabId ?? tb.id ?? d.id, ...(tb.title ? { title: String(tb.title).slice(0, 100) } : {}), ...(tb.url ? { url: String(tb.url).slice(0, 200) } : {}), ...(d.window ? { window: d.window } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 }, next: actNext });
     }
     if (a.action === "panel") {
       const open = d.open !== false;
