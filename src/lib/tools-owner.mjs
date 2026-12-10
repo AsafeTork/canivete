@@ -321,7 +321,9 @@ reg("cv_ubrowser_read", {
     const st = r.data.stats && typeof r.data.stats === "object"
       ? { chars: r.data.stats.chars, linhas: r.data.stats.linhas, descartadas: r.data.stats.descartadas, ...(r.data.stats.settle_ms ? { settle_ms: r.data.stats.settle_ms } : {}) }
       : undefined;
-    return devOut({ summary: `${r.data.title} — ${r.data.url}${kindNote ? ` (${kindNote})` : ""}${omitNote}${warnNote}${ubAlertsHint()}`, data: { title: r.data.title, url: r.data.url, text: trimOut(body, outline ? 2000 : 4000), ...(links.length ? { links } : {}), ...(omitted ? { linksOmitted: omitted } : {}), ...(r.data.warn ? { warn: r.data.warn } : {}), ...(r.data.fallback ? { fallback: r.data.fallback } : {}), ...(st ? { stats: st } : {}), ...(outline ? { outline: true } : {}) }, telemetry: { execution_time_ms: Date.now() - t0, bridge_ms: bridgeMs }, next: nxt });
+    const whoR = r.data.who ? ` [conta: ${String(r.data.who).slice(0, 60)}]` : "";
+    const originR = (() => { try { return new URL(r.data.url).origin; } catch { return String(r.data.url || "").slice(0, 60); } })();
+    return devOut({ summary: `${r.data.title}${whoR} — ${originR}${kindNote ? ` (${kindNote})` : ""}${omitNote}${warnNote}${ubAlertsHint()}`, data: { title: r.data.title, url: r.data.url, ...(r.data.who ? { who: r.data.who } : {}), ...(r.data.metas ? { metas: r.data.metas } : {}), ...(r.data.live ? { live: r.data.live } : {}), text: trimOut(body, outline ? 2000 : 4000), ...(links.length ? { links } : {}), ...(omitted ? { linksOmitted: omitted } : {}), ...(r.data.warn ? { warn: r.data.warn } : {}), ...(r.data.fallback ? { fallback: r.data.fallback } : {}), ...(st ? { stats: st } : {}), ...(outline ? { outline: true } : {}) }, telemetry: { execution_time_ms: Date.now() - t0, bridge_ms: bridgeMs }, next: nxt });
   },
 });
 

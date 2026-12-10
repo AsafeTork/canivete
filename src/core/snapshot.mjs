@@ -89,7 +89,7 @@ export function ubOverviewSlim(d, { detail = "compact", headingsMax = 15 } = {})
     if (detail === "full") return d;
     const src = d && typeof d === "object" ? d : {};
     const page = src.page && typeof src.page === "object" ? src.page : {};
-    const slimPage = { title: page.title || "", url: page.url || "", ...(page.who ? { who: String(page.who).slice(0, 60) } : {}), ...(page.readyState && page.readyState !== "complete" ? { readyState: page.readyState } : {}) };
+    const slimPage = { title: page.title || "", url: page.url || "", ...(page.who ? { who: String(page.who).slice(0, 60) } : {}), ...(page.metas && Object.keys(page.metas).length ? { metas: page.metas } : {}), ...(page.live ? { live: String(page.live).slice(0, 120) } : {}), ...(page.readyState && page.readyState !== "complete" ? { readyState: page.readyState } : {}) };
     const heads = Array.isArray(src.headings) ? src.headings : [];
     const headsTotal = Number(src.headingsTotal) || heads.length; // extensão capa em 80; total vem separado
     const capH = Math.max(0, Math.floor(Number(headingsMax) || 0)) || 15;

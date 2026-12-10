@@ -19,6 +19,7 @@
 - **Raiz enxuta:** só código de produto, config e pastas de sistema. Scripts avulsos e artefatos de trabalho vão em `artefatos/` (mídia/dados gerados) e `tools-local/` (utilitários locais) — nunca soltos na raiz.
 - **Um assunto por arquivo**, em PT-BR, com cabeçalho no topo:
   `// id: <modulo-curto> — <o que faz em 1 frase>` seguido das ENV relevantes.
+  Arquivo com shebang mantém `#!/usr/bin/env node` na linha 1 — o `id:` vem depois.
   Arquivo >900 linhas deve ser dividido em módulos nomeados curtos.
 - **Nomes curtos e claros:** variável/função/arquivo só com o necessário p/ entender
   (sem prefixo redundante); tool pública renomeada é breaking — fica como alias.

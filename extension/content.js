@@ -2928,6 +2928,58 @@ function ubElemPickStart(opts) {
     return { picker: false, error: String(e && e.message || e).slice(0, 120) };
   }
 }
+// Contexto geral da página (identidade + estrutura): 1 função reusada por overview/read.
+// Identidade: avatar/conta no header/nav (qualquer serviço), metas sociais e JSON-LD.
+function ubPageContext() {
+  const pick = (sel, attr) => {
+    try {
+      const el = document.querySelector(sel);
+      if (!el) return "";
+      return String(el.getAttribute(attr) || el.getAttribute("content") || el.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    } catch { return ""; }
+  };
+  let who = "";
+  const whoSels = [
+    'a[aria-label*="Google Account" i] img[alt]',
+    'a[aria-label*="Google Account" i]',
+    '[data-testid*="avatar" i] img[alt]',
+    '[aria-label*="avatar" i][alt]',
+    '[aria-label*="profile" i][alt]',
+    'header img[alt*="@"], nav img[alt*="@"]',
+    '[data-testid*="user" i] img[alt]',
+  ];
+  for (const sel of whoSels) {
+    const v = pick(sel, "alt") || pick(sel, "aria-label") || pick(sel, "title");
+    if (v) { who = v; break; }
+  }
+  if (!who) {
+    // JSON-LD de pessoa/organização quando o avatar não expõe nome
+    try {
+      for (const sc of document.querySelectorAll('script[type="application/ld+json"]')) {
+        const j = JSON.parse(sc.textContent || "{}");
+        const cand = (j && (j.author || j.publisher || j.mainEntity)) || null;
+        const nm = cand && (cand.name || cand.email);
+        if (nm) { who = String(nm).replace(/\s+/g, " ").trim().slice(0, 60); break; }
+      }
+    } catch {}
+  }
+  const metas = {};
+  for (const [k, sel] of [
+    ["description", 'meta[name="description"]'],
+    ["og:title", 'meta[property="og:title"]'],
+    ["twitter:site", 'meta[name="twitter:site"]'],
+  ]) {
+    const v = pick(sel, "content");
+    if (v) metas[k] = v;
+  }
+  let live = "";
+  try {
+    const lr = document.querySelector('[aria-live], [role="status"], [role="alert"]');
+    if (lr) live = String(lr.innerText || "").replace(/\s+/g, " ").trim().slice(0, 120);
+  } catch {}
+  return { ...(who ? { who } : {}), ...(Object.keys(metas).length ? { metas } : {}), ...(live ? { live } : {}) };
+}
+
 function ubPageOverview(max = 35, offset = 0, order = "action", goal = "") {
   const visible = (el) => { try { const r = el.getBoundingClientRect(), s = getComputedStyle(el); return r.width > 0 && r.height > 0 && s.display !== "none" && s.visibility !== "hidden" && Number(s.opacity) !== 0; } catch { return false; } };
   const textOf = (el, n = 100) => String(el?.innerText || el?.value || el?.getAttribute?.("aria-label") || el?.getAttribute?.("title") || "").replace(/\s+/g, " ").trim().slice(0, n);
@@ -3052,14 +3104,9 @@ function ubPageOverview(max = 35, offset = 0, order = "action", goal = "") {
   // inteiro concatenava o menu todo (80 chars de lixo por landmark, sem dizer nada).
   const landmarkName = (el) => String(el.getAttribute?.("aria-label") || el.querySelector?.("h1,h2,h3")?.innerText || el.querySelector?.("a,button")?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 60);
   const landmarks = [...document.querySelectorAll("main,nav,header,footer,aside,[role=main],[role=navigation],[role=search],[role=dialog]")].filter(visible).map((el) => ({ role: ubAriaRole(el) || el.tagName.toLowerCase(), name: landmarkName(el), selector: cssPath(el) }));
-  // identidade barata do dono logado (header apenas, ~0ms): evita agir na conta errada
-  let who = "";
-  try {
-    const cand = document.querySelector('a[aria-label*="Google Account" i] img[alt], a[aria-label*="Google Account" i], img[alt*="Google Account" i], [data-testid*="avatar" i] img[alt], header img[alt*="@"]');
-    const rawWho = cand ? String(cand.getAttribute("alt") || cand.getAttribute("aria-label") || cand.getAttribute("title") || "") : "";
-    who = rawWho.replace(/\s+/g, " ").trim().slice(0, 60);
-  } catch {}
-  return { page: { title: document.title, url: location.href, readyState: document.readyState, ...(who ? { who } : {}), lang: document.documentElement.lang || "", viewport: { width: innerWidth, height: innerHeight }, scroll: { x: scrollX, y: scrollY } }, headings, headingsTotal: allHeadings.length, landmarks, forms: [...document.forms].filter(visible).map((form) => ({ name: textOf(form, 80), selector: cssPath(form), fields: form.querySelectorAll("input,select,textarea,[contenteditable=true]").length })), controls: pageControls, controlsTotal, ...(controlsTotal < rawControls.length ? { allControls: rawControls.length } : {}), controlsOffset: start, controlsOmitted: Math.max(0, controlsTotal - start - pageControls.length), nextOffset: start + pageControls.length < controlsTotal ? start + pageControls.length : null, ...(goal ? { goal: String(goal).slice(0, 120), goalMatched: matches.length > 0, matches } : {}), overlays: ubOverlayState() };
+  const ctx = ubPageContext();
+  const { who, metas, live } = ctx;
+  return { page: { title: document.title, url: location.href, readyState: document.readyState, ...(who ? { who } : {}), ...(Object.keys(metas || {}).length ? { metas } : {}), ...(live ? { live } : {}), lang: document.documentElement.lang || "", viewport: { width: innerWidth, height: innerHeight }, scroll: { x: scrollX, y: scrollY } }, headings, headingsTotal: allHeadings.length, landmarks, forms: [...document.forms].filter(visible).map((form) => ({ name: textOf(form, 80), selector: cssPath(form), fields: form.querySelectorAll("input,select,textarea,[contenteditable=true]").length })), controls: pageControls, controlsTotal, ...(controlsTotal < rawControls.length ? { allControls: rawControls.length } : {}), controlsOffset: start, controlsOmitted: Math.max(0, controlsTotal - start - pageControls.length), nextOffset: start + pageControls.length < controlsTotal ? start + pageControls.length : null, ...(goal ? { goal: String(goal).slice(0, 120), goalMatched: matches.length > 0, matches } : {}), overlays: ubOverlayState() };
 }
 
 var ubPanelState = globalThis.__ubPanelState || { active: false, collapsed: false, steps: [], annotations: [], title: "Canivete", message: "" };
@@ -3180,7 +3227,7 @@ chrome.runtime.onMessage.addListener(((myN) => (msg, _sender, reply) => {  if (m
   (async () => {
     const a = msg.args || {};
     if (msg.cmd === "ping") { reply({ ok: true, data: { v: UB_V } }); return; }
-    if (msg.cmd === "state") { reply({ ok: true, data: { title: document.title, url: location.href } }); return; }
+    if (msg.cmd === "state") { const c0 = ubPageContext(); reply({ ok: true, data: { title: document.title, url: location.href, ...(c0.who ? { who: c0.who } : {}), ...(c0.metas ? { metas: c0.metas } : {}), ...(c0.live ? { live: c0.live } : {}) } }); return; }
     if (msg.cmd === "overview") { reply({ ok: true, data: ubPageOverview(a.max, a.offset, a.order, a.goal) }); return; }
     if (msg.cmd === "panel") { reply({ ok: true, data: ubPanelCmd(a) }); return; }
     if (msg.cmd === "read") {
@@ -3208,11 +3255,15 @@ chrome.runtime.onMessage.addListener(((myN) => (msg, _sender, reply) => {  if (m
       // Destilado leve: conteúdo principal (container principal, sem nav/footer/ads/scripts),
       // links ≤15 com texto, stats {chars, links, omitted}. Protocolo {ok,data} preservado.
       const r = ubReadMain(a.maxChars, a.maxLinks, scopeEl);
+      const ctxR = ubPageContext();
       reply({
         ok: true,
         data: {
           title: document.title,
           url: location.href,
+          ...(ctxR.who ? { who: ctxR.who } : {}),
+          ...(ctxR.metas ? { metas: ctxR.metas } : {}),
+          ...(ctxR.live ? { live: ctxR.live } : {}),
           text: r.text,
           links: r.links,
           ...(r.warn ? { warn: r.warn } : {}),
@@ -3242,6 +3293,10 @@ chrome.runtime.onMessage.addListener(((myN) => (msg, _sender, reply) => {  if (m
           return;
         }
       }
+      const ctxD = ubPageContext();
+      if (ctxD.who) d.who = ctxD.who;
+      if (ctxD.metas) d.metas = ctxD.metas;
+      if (ctxD.live) d.live = ctxD.live;
       d.stats = { ...(d.stats || {}), settle_ms: settleMs, total_ms: Math.round(performance.now() - tHandler) };
       reply({ ok: true, data: d });
     } else if (msg.cmd === "html") {
