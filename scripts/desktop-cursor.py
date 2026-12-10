@@ -18,7 +18,15 @@ from Xlib.ext import shape, composite
 # seta SVG 34px, fill #c2ff3d, stroke #0b0b0b, glide cubic-bezier(.2,.8,.2,1).
 W, H = 40, 40  # janela maior que a seta (34) p/ o halo caber sem clipar em fragmentos
 TIP = (5, 3)  # ponta da seta dentro da janela (o clique mira aqui)
-ARROW = [(5, 3), (5, 25), (12, 19), (16, 27), (20, 26), (16, 18), (23, 18)]  # path original do ubrowser (escala 34/26)
+ARROW = [
+    (5, 3),
+    (5, 25),
+    (12, 19),
+    (16, 27),
+    (20, 26),
+    (16, 18),
+    (23, 18),
+]  # path original do ubrowser (escala 34/26)
 IBEAM = [
     (12, 2),
     (22, 2),
@@ -122,8 +130,8 @@ def main():
     geo = root.get_geometry()
     pos = [geo.width // 2, geo.height // 2]
     win = root.create_window(
-        pos[0],
-        pos[1],
+        -100,
+        -100,
         W,
         H,
         0,
@@ -148,8 +156,8 @@ def main():
         pass
     # janela do anel de pulso do clique (equivalente ao ubPulse do navegador)
     pulse_win = root.create_window(
-        0,
-        0,
+        -100,
+        -100,
         64,
         64,
         0,
@@ -271,8 +279,14 @@ def main():
             try:
                 pg = sib.get_geometry()
                 pa = sib.get_attributes()
-                owner_track[0] = (sib.id, pg.x, pg.y, pg.width + 2 * pg.border_width,
-                                  pg.height + 2 * pg.border_width, pa.map_state == X.IsViewable)
+                owner_track[0] = (
+                    sib.id,
+                    pg.x,
+                    pg.y,
+                    pg.width + 2 * pg.border_width,
+                    pg.height + 2 * pg.border_width,
+                    pa.map_state == X.IsViewable,
+                )
             except Exception:
                 pass
             disp.flush()
@@ -290,7 +304,7 @@ def main():
             win.map()
             visible = True
             stack_below_active()  # o WM pode levantar a janela no map; reafirma depois
-        track_owner()
+        track_owner(force=True)
         park() if covered(pos[0], pos[1]) else place(pos[0], pos[1]) if not covered(
             pos[0], pos[1]
         ) else park()
@@ -311,14 +325,30 @@ def main():
                     pw, pox, poy = phit
                     pg = pw.get_geometry()
                     pat = pw.get_attributes()
-                    return (wid_int, pox, poy, pg.width + 2 * pg.border_width,
-                            pg.height + 2 * pg.border_width, pat.map_state == X.IsViewable, pw, True)
+                    return (
+                        wid_int,
+                        pox,
+                        poy,
+                        pg.width + 2 * pg.border_width,
+                        pg.height + 2 * pg.border_width,
+                        pat.map_state == X.IsViewable,
+                        pw,
+                        True,
+                    )
         except Exception:
             pass
         g = w.get_geometry()
         at = w.get_attributes()
-        return (wid_int, ox, oy, g.width + 2 * g.border_width,
-                g.height + 2 * g.border_width, at.map_state == X.IsViewable, w, False)
+        return (
+            wid_int,
+            ox,
+            oy,
+            g.width + 2 * g.border_width,
+            g.height + 2 * g.border_width,
+            at.map_state == X.IsViewable,
+            w,
+            False,
+        )
 
     def track_owner(force=False):
         # Janela principal do dono (fixa por id nesta ação); minimizada -> map_state
@@ -355,8 +385,16 @@ def main():
             try:
                 g = t[6].get_geometry()
                 at = t[6].get_attributes()
-                owner_track[0] = (t[0], g.x, g.y, g.width + 2 * g.border_width,
-                                  g.height + 2 * g.border_width, at.map_state == X.IsViewable, t[6], True)
+                owner_track[0] = (
+                    t[0],
+                    g.x,
+                    g.y,
+                    g.width + 2 * g.border_width,
+                    g.height + 2 * g.border_width,
+                    at.map_state == X.IsViewable,
+                    t[6],
+                    True,
+                )
                 return
             except Exception:
                 pass
@@ -666,7 +704,9 @@ def main():
         walk(root, 0, 0)
         return found[0]
 
-    def do_drag(tx, ty, tx2, ty2, button, duration_ms=None, wid=None, show_cursor=False):
+    def do_drag(
+        tx, ty, tx2, ty2, button, duration_ms=None, wid=None, show_cursor=False
+    ):
         # drag sintético: press + MotionNotify com máscara do botão ao longo do trajeto
         # + release (seleção/arraste em apps que aceitam XSendEvent). Real intocado.
         real_before = real_pointer()
