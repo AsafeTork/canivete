@@ -29,6 +29,14 @@
 - **Erro localizável:** toda falha carrega `arquivo:linha` (stack) e, quando houver,
   o `id:` do cabeçalho do módulo — o teste genérico (`test/run.mjs`) traduz stack em
   `módulo (id) linha N` em vez de exigir nome de arquivo de quem chamou.
+- **Testes:** `npm test` roda o runner genérico (`test/run.mjs`, snapshot puros +
+  smoke); `npm run test:all` soma a suíte simulada; `--speed` cronometra por teste.
+  Suíte nova declara `export const tests = [{label, fn}]` — sem nomear arquivo em
+  nenhum lugar de chamada.
+- **Backlog declarado** (auditoria 2026-12-09): quebrar `content.js` (3724L),
+  `tasks.mjs` (1814L), `background.js` (1602L), `tools-owner.mjs` (1159L) e
+  `desktop-cursor.py` (1008L) nos módulos da tabela de auditoria; pool do snapshot
+  segue 120 fixo de propósito (paginação honesta vence o atalho).
 
 ## Onde fica o quê
 
