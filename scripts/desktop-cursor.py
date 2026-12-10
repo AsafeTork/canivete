@@ -704,6 +704,16 @@ def main():
         walk(root, 0, 0)
         return found[0]
 
+    def capture_frame(wid_str, out):
+        # Frame (embed) dentro da janela: mesmo pixmap do servidor via Composite,
+        # recortado no retângulo do frame — sem precisar da árvore AX.
+        hit = find_by_id(int(wid_str, 16)) if wid_str else None
+        if not hit:
+            raise ValueError("frame não encontrado: " + str(wid_str))
+        w, ox, oy = hit
+        g = w.get_geometry()
+        return capture_window(wid_str, out)
+
     def do_drag(
         tx, ty, tx2, ty2, button, duration_ms=None, wid=None, show_cursor=False
     ):
@@ -932,7 +942,7 @@ def main():
                     }
                 )
             elif op == "capture":
-                info = capture_window(str(cmd["wid"]), str(cmd["out"]))
+                info = capture_frame(str(cmd["wid"]), str(cmd["out"]))
                 respond({"ok": True, **info})
             elif op == "drag":
                 info = do_drag(

@@ -647,6 +647,26 @@ async function handle(cmd, a = {}) {
                 } catch (e) { return { rich: false, reason: "cm-err" }; }
                 return { rich: false, reason: "no-api" };
               }
+              // Adapter universal por CAPABILITY (sem nome de lib): alvo contenteditable/
+              // textbox multiline de editor rico desconhecido. Só declara sucesso se a
+              // releitura do espelho bater — senão o fill genérico assume (sem corromper).
+              try {
+                const isRich = el.isContentEditable || el.getAttribute?.("contenteditable") === "true" || el.getAttribute?.("role") === "textbox";
+                const mirrors = String(el.getAttribute?.("aria-multiline") || "") === "true" || (el.className && /editor|code|text-input|rich/i.test(String(el.className)));
+                if (isRich && mirrors) {
+                  const before = String(el.innerText || el.textContent || "");
+                  el.focus();
+                  document.execCommand("selectAll", false, null);
+                  const okIns = document.execCommand("insertText", false, t);
+                  if (!okIns) return { rich: false, reason: "insertText-false" };
+                  const after = String(el.innerText || el.textContent || "");
+                  if (after.replace(/\s+/g, " ").trim() !== t.replace(/\s+/g, " ").trim()) {
+                    try { document.execCommand("undo", false, null); } catch {}
+                    return { rich: false, reason: "verify-mismatch", before: before.slice(0, 80) };
+                  }
+                  return { rich: true, via: "capability" };
+                }
+              } catch (e) { return { rich: false, reason: "capability-err" }; }
               return { rich: false };
             } catch (e) { return { rich: false, reason: String((e && e.message) || e).slice(0, 120) }; }
           },

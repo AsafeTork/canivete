@@ -370,13 +370,63 @@ function ubEphemDiff(before, after) {
 }
 function ubFpOf(sel, el) {
   try {
-    let text = "", role = "", tag = "";
+    let text = "", role = "", tag = "", name = "", href = "", idx = -1, ctx = "";
     try { tag = ((el && el.tagName) || "").toLowerCase(); } catch {}
     try { role = ubEphemRole(el); } catch {}
     try { text = ubEphemText(el).slice(0, 60); } catch {}
     if (!text && typeof sel === "string" && sel.startsWith("text=")) text = sel.slice(5).slice(0, 60);
-    return { sel: String(sel || ""), text, role, tag };
-  } catch { return { sel: String(sel || ""), text: "", role: "", tag: "" }; }
+    try { name = ubEphemText(el).replace(/\s+/g, " ").trim().slice(0, 180); } catch {}
+    try { href = String((el && (el.getAttribute && el.getAttribute("href"))) || "").slice(0, 200); } catch {}
+    try {
+      if (el && el.parentElement) {
+        const sibs = [...el.parentElement.children].filter((c) => { try { return (c.tagName || "").toLowerCase() === tag; } catch { return false; } });
+        idx = sibs.indexOf(el);
+        const anc = el.closest("section,article,li,[role=listitem],[role=row],fieldset,form");
+        const ahead = anc ? anc.querySelector("h1,h2,h3,h4,[aria-level]") : null;
+        ctx = String((ahead && ahead.innerText) || (anc && (anc.getAttribute && anc.getAttribute("aria-label"))) || "").replace(/\s+/g, " ").trim().slice(0, 80);
+      }
+    } catch {}
+    return { sel: String(sel || ""), text, role, tag, name, href, idx, ctx };
+  } catch { return { sel: String(sel || ""), text: "", role: "", tag: "", name: "", href: "", idx: -1, ctx: "" }; }
+}
+function ubFpScore(fp, el) {
+  // Posicional universal: nome integral > href > índice no cluster > contexto do ancestral.
+  try {
+    if (!fp || !el) return -Infinity;
+    let score = 0;
+    let name = "";
+    try { name = ubEphemText(el).replace(/\s+/g, " ").trim(); } catch {}
+    if (fp.name) {
+      const fn = fp.name.toLowerCase(), ln = name.toLowerCase();
+      if (ln === fn) score += 40;
+      else if (ln.includes(fn.slice(0, 40))) score += 20;
+      else if (fn.includes(ln.slice(0, 40)) && ln) score += 8;
+    }
+    if (fp.href) {
+      try {
+        const h = String(el.getAttribute && el.getAttribute("href") || "");
+        if (h && h === fp.href) score += 30;
+      } catch {}
+    }
+    if (fp.idx >= 0) {
+      try {
+        const tag = ((el.tagName) || "").toLowerCase();
+        const sibs = el.parentElement ? [...el.parentElement.children].filter((c) => { try { return (c.tagName || "").toLowerCase() === tag; } catch { return false; } }) : [];
+        const ix = sibs.indexOf(el);
+        if (ix >= 0) score += Math.max(0, 16 - Math.abs(ix - fp.idx) * 4);
+      } catch {}
+    }
+    if (fp.ctx) {
+      try {
+        const anc = el.closest("section,article,li,[role=listitem],[role=row],fieldset,form");
+        const ahead = anc ? anc.querySelector("h1,h2,h3,h4,[aria-level]") : null;
+        const ct = String((ahead && ahead.innerText) || "").replace(/\s+/g, " ").trim().toLowerCase();
+        if (ct && ct.includes(fp.ctx.toLowerCase().slice(0, 30))) score += 12;
+      } catch {}
+    }
+    try { if (fp.role && ubEphemRole(el) === fp.role) score += 10; } catch {}
+    return score;
+  } catch { return -Infinity; }
 }
 function ubFpMatchEl(fp, el) {
   try {
@@ -402,12 +452,12 @@ function ubFpMatchEl(fp, el) {
 function ubFindByFp(fp, list) {
   try {
     if (!fp || !Array.isArray(list) || !list.length) return null;
-    let best = null, bestLen = Infinity;
+    let best = null, bestScore = -Infinity;
     for (const el of list.slice(0, 400)) {
       try {
         if (!ubFpMatchEl(fp, el)) continue;
-        const len = (((el.innerText || el.textContent || "") + "").length || 0);
-        if (len < bestLen) { best = el; bestLen = len; }
+        const sc = ubFpScore(fp, el);
+        if (sc > bestScore) { bestScore = sc; best = el; }
       } catch {}
     }
     return best;
