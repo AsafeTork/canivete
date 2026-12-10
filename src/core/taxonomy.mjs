@@ -1,3 +1,4 @@
+// id: taxo — grupos públicos de tools e títulos por família
 // Public task-oriented groups. Legacy executors are hidden from tools/list.
 export const TOOL_GROUPS = [
   { title: "Arquivos e comandos", hint: "Ler, encontrar e alterar arquivos; cv_bash para comandos", names: ["cv_file_read", "cv_file_write", "cv_bash"] },

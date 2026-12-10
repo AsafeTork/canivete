@@ -1,3 +1,4 @@
+// id: tool-hash — hash estável do catálogo público p/ list_changed
 // Hash estável do catálogo público — usado para avisar clientes MCP (Codex/claude)
 // que a lista de tools mudou sem precisar reiniciar a sessão.
 import { createHash } from "node:crypto";

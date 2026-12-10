@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 import { join } from "node:path";
 import { TOOLS, reg, out, sendToHost, CTX, CTX_BUDGET, visibleTools, toolCount, agentCharter } from "./lib/ctx.mjs";
 import { TOOL_GROUPS, groupOf as groupOfCore, firstSentence as firstSentenceCore } from "./core/taxonomy.mjs";
-import { installToolConsolidation } from "./core/tool-consolidation.mjs";
+import { installConsol } from "./core/tool-consolidation.mjs";
 import { buildToolsList, dispatchStdio, MCP_AGENT_SESSION_ID } from "./core/rpc.mjs";
 import { startAutoUpdate } from "./lib/autoupdate.mjs";
 import { sweepTask, safeTaskIds, readJson, TASKS_DIR } from "./lib/tasks.mjs";
@@ -108,7 +108,7 @@ reg("cv_find_tools", {
 });
 
 // Reduz o catálogo público; os executores antigos continuam disponíveis como aliases de compatibilidade.
-installToolConsolidation();
+installConsol();
 
 // Static catalogue mode for docs/scripts: boot registrations, print public tools, then exit.
 if (process.argv.includes("--catalog")) {

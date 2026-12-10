@@ -1,3 +1,4 @@
+// id: serve — supervisor do daemon (respawn com backoff)
 #!/usr/bin/env node
 // canivete serve: supervisor da ponte HTTP — reinicia sozinho em queda (gargalo zero).
 // Uso: node src/serve.mjs [port]   (default 19423; env como no server.mjs)

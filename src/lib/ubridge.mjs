@@ -1,4 +1,4 @@
-// canivete — ponte do navegador LOGADO do dono (extensão local, long-poll localhost + token)
+// id: bridge — ponte HTTP da extensão (long-poll, alertas, issues)
 import { createServer } from "node:http";
 import { readFileSync, existsSync, mkdirSync, writeFileSync, appendFileSync, statSync, readdirSync } from "node:fs";
 import { randomBytes } from "node:crypto";

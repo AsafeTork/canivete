@@ -1,7 +1,4 @@
-// canivete — controle do PC INTEIRO (desktop do dono), universal por detecção:
-// X11 via xdotool/wmctrl/scrot; Wayland via ydotool/wtype/grim quando presente.
-// Se o backend da sessão não tiver binário, a tool falha claro com o que instalar —
-// nunca finge que clicou. Coordenadas validadas contra a geometria do display.
+// id: desk — controle do PC inteiro (X11/Wayland) e cursor virtual
 import { spawnSync, spawn } from "node:child_process";
 import { readdirSync, readFileSync, existsSync, statSync } from "node:fs";
 import { join, dirname } from "node:path";

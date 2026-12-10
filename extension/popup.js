@@ -1,3 +1,4 @@
+// id: popup — UI do popup da extensão (token, perfis, modo)
 const $ = (id) => document.getElementById(id);
 const modeHints = {
   observe: "O agente pode consultar abas e páginas, sem alterá-las.",

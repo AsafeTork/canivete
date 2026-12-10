@@ -1,4 +1,4 @@
-// canivete — tools do navegador LOGADO do dono (ubrowser_*)
+// id: owner — tools do Chrome logado do dono (ubrowser_*)
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -277,7 +277,7 @@ reg("cv_ubrowser_tabs", {
 reg("cv_ubrowser_overview", {
   description: "Entenda uma aba e encontre o caminho curto para um objetivo: goal ordena controles relevantes e devolve até 5 seletores com contexto/href. Use direto com tab/tabId; read só para texto, snapshot find quando o alvo não aparecer. Sem goal, mostra mapa geral.",
   inputSchema: { type: "object", properties: { tabId: { type: "number" }, tab: { type: "string", description: "trecho do título/URL" }, goal: { type: "string", description: "o que deseja localizar ou fazer, ex: 'abrir configurações de conta'" }, max: { type: "number", description: "controles por página (15 com goal; 35 sem goal)" }, offset: { type: "number", default: 0, description: "paginação de controles (use nextOffset)" }, order: { type: "string", enum: ["action", "dom"], default: "action", description: "action=campos/botões antes de links; dom=ordem da página" }, detail: { type: "string", enum: ["compact", "full"], default: "compact", description: "compact=corta campos redundantes; full=payload cru" }, headingsMax: { type: "number", default: 15, description: "máximo de títulos no compact" }, profile: { type: "string" } }, required: [] },
-  run: async ({ tabId, tab, goal, max, offset = 0, order = "action", detail = "compact", headingsMax = 15, profile } = {}) => {
+  run: async ({ tabId, tab, goal, max, offset = 0, order = "action", detail = "compact", headingsMax = 10, profile } = {}) => {
     const t0 = Date.now(), tgt = await ubTarget(profile, tabId, tab);
     if (!tgt.ok) return devOut({ status: "error", summary: tgt.summary, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
     const tBridge = Date.now();
@@ -288,7 +288,8 @@ reg("cv_ubrowser_overview", {
     const d = ubOverviewSlim(r.data || {}, { detail, headingsMax });
     const hOmit = d.headingsOmitted ? ` (+${d.headingsOmitted} títulos omitidos)` : "";
     const nextNote = d.nextOffset != null ? ` (mais: offset=${d.nextOffset})` : "";
-    return devOut({ summary: `${d.page?.title || "Página"}: ${d.controls?.length || 0}/${d.controlsTotal || 0} controles${d.allControls ? ` (${d.allControls} na página)` : ""} · ${d.headings?.length || 0} títulos${hOmit} · ${ubPlural(d.forms?.length || 0, "formulário", "formulários")}${goal ? ` · objetivo: ${d.matches?.length || 0} candidato(s)${d.goalMatched ? "" : " — tente outra expressão ou snapshot find"}` : ""}${nextNote}${detail === "compact" ? "" : " [full]"}`, data: { ...(Number.isInteger(r.data?.tabId) ? { tabId: r.data.tabId } : {}), ...(tgt.id ? { profile: tgt.id } : {}), ...d }, telemetry: { execution_time_ms: Date.now() - t0, bridge_ms: bridgeMs } });
+    const whoNote = d.page?.who ? ` [conta: ${String(d.page.who).slice(0, 60)}]` : "";
+    return devOut({ summary: `${d.page?.title || "Página"}${whoNote}: ${d.controls?.length || 0}/${d.controlsTotal || 0} controles${d.allControls ? ` (${d.allControls} na página)` : ""} · ${d.headings?.length || 0} títulos${hOmit} · ${ubPlural(d.forms?.length || 0, "formulário", "formulários")}${goal ? ` · objetivo: ${d.matches?.length || 0} candidato(s)${d.goalMatched ? "" : " — tente outra expressão ou snapshot find"}` : ""}${nextNote}${detail === "compact" ? "" : " [full]"}`, data: { ...(Number.isInteger(r.data?.tabId) ? { tabId: r.data.tabId } : {}), ...(tgt.id ? { profile: tgt.id } : {}), ...d }, telemetry: { execution_time_ms: Date.now() - t0, bridge_ms: bridgeMs } });
   },
 });
 
@@ -320,7 +321,7 @@ reg("cv_ubrowser_read", {
     const st = r.data.stats && typeof r.data.stats === "object"
       ? { chars: r.data.stats.chars, linhas: r.data.stats.linhas, descartadas: r.data.stats.descartadas, ...(r.data.stats.settle_ms ? { settle_ms: r.data.stats.settle_ms } : {}) }
       : undefined;
-    return devOut({ summary: `${r.data.title} — ${r.data.url}${kindNote ? ` (${kindNote})` : ""}${omitNote}${warnNote}${ubAlertsHint()}`, data: { title: r.data.title, url: r.data.url, text: trimOut(body, outline ? 3000 : 6000), ...(links.length ? { links } : {}), ...(omitted ? { linksOmitted: omitted } : {}), ...(r.data.warn ? { warn: r.data.warn } : {}), ...(r.data.fallback ? { fallback: r.data.fallback } : {}), ...(st ? { stats: st } : {}), ...(outline ? { outline: true } : {}) }, telemetry: { execution_time_ms: Date.now() - t0, bridge_ms: bridgeMs }, next: nxt });
+    return devOut({ summary: `${r.data.title} — ${r.data.url}${kindNote ? ` (${kindNote})` : ""}${omitNote}${warnNote}${ubAlertsHint()}`, data: { title: r.data.title, url: r.data.url, text: trimOut(body, outline ? 2000 : 4000), ...(links.length ? { links } : {}), ...(omitted ? { linksOmitted: omitted } : {}), ...(r.data.warn ? { warn: r.data.warn } : {}), ...(r.data.fallback ? { fallback: r.data.fallback } : {}), ...(st ? { stats: st } : {}), ...(outline ? { outline: true } : {}) }, telemetry: { execution_time_ms: Date.now() - t0, bridge_ms: bridgeMs }, next: nxt });
   },
 });
 
@@ -329,7 +330,7 @@ reg("cv_ubrowser_read", {
 // Fold: runs ≥6 consecutivos com mesmo role+head viram 1 marcador com refs preservadas (mcprune-style).
 // DedupLinks: mesmo (texto+href) mantém o primeiro.
 const UB_SNAP_ROLE_SCORE = { button: 3, link: 3, textbox: 3, combobox: 3, checkbox: 3, radio: 3, switch: 3, slider: 3, searchbox: 3, spinbutton: 2, menuitem: 2, menuitemcheckbox: 2, menuitemradio: 2, tab: 2, option: 1, listitem: 1, row: 1, heading: 0, img: -2, generic: -2, "": -2 };
-const UB_SNAP_KEEP_NAMELESS = new Set(["button", "link", "textbox", "combobox", "checkbox", "radio", "switch", "slider", "searchbox", "spinbutton", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option"]);
+const UB_KEEP_NNL = new Set(["button", "link", "textbox", "combobox", "checkbox", "radio", "switch", "slider", "searchbox", "spinbutton", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option"]);
 const UB_SNAP_BYTE_BUDGET = 12000; // ~3k tokens: acima disso corta CAMPOS (nunca elementos — contagem intacta)
 // Primitivos puros (label/role/box/viewport/editable/bytes/fold/dedup): ver core/snapshot.mjs — fonte única.
 // Mantidos aqui: junk/score/rank/auto-compact (regras específicas do ubrowser: layer boost, editáveis por último).
@@ -339,7 +340,7 @@ function ubSnapIsJunk(el) {
   if (String(el.type || "").toLowerCase() === "hidden") return true; // input hidden
   if (typeof el.layer === "string" && el.layer) return false; // v11: em overlay (modal/menu/popover) nunca é junk — o LLM precisa ver a camada
   if (!ubSnapHasBox(el)) return true; // invisível e sem nome
-  if (!UB_SNAP_KEEP_NAMELESS.has(ubSnapRole(el))) return true; // genérico/heading/img sem nome
+  if (!UB_KEEP_NNL.has(ubSnapRole(el))) return true; // genérico/heading/img sem nome
   return false; // botão/link/campo visível sem nome: mantém (acionável via selector)
 }
 function ubSnapScore(el) {
@@ -360,7 +361,7 @@ function ubSnapRank(els) {
     .map((r) => r.el);
 }
 // auto-compact-por-campos: N1 path/state/level/type/href → N2 x/y/w/h (layout; cursor re-mede via selector) → N3 name/text 60→40 → N4 shape compact+selector (ação intacta). depth e layer/layerLabel NUNCA caem — hierarquia e camada p/ o LLM. Contagem SEMPRE intacta.
-function ubSnapAutoCompactFields(els, budget = UB_SNAP_BYTE_BUDGET) {
+function ubSnapCompact(els, budget = UB_SNAP_BYTE_BUDGET) {
   const bytes0 = ubSnapBytes(els);
   if (bytes0 <= budget) return { elements: els, autoCompact: false, dropped: [], bytes: bytes0 };
   const drop = (o, ks) => { const c = { ...o }; for (const k of ks) delete c[k]; return c; };
@@ -701,7 +702,7 @@ reg("cv_ubrowser_snapshot", {
       const compactOut = paged.map(slimEl);
       return devOut({ summary: `${compactOut.length}/${total}${moreNote} ${total === 1 ? "elemento" : "elementos"} (compact)${pageNote}${omitNote}${foldedNote}${dupeNote}${overlayNote}${fallbackNote}${shimNote}${focusNote}${shimmed ? " (lista virtual rolada em aba de fundo)" : ""}${ubAlertsHint()}`, data: { elements: compactOut, compact: true, omitted: junk, ...pageData, ...(overlay && overlay.more ? { more: true } : {}), ...overlayData, ...(shimmed ? { virtualScanned: true } : {}) }, telemetry: { execution_time_ms: Date.now() - t0, bridge_ms: bridgeMs } });
     }
-    const ac = ubSnapAutoCompactFields(paged);
+    const ac = ubSnapCompact(paged);
     const autoNote = ac.autoCompact ? ` (auto-compact campos: -${ac.dropped.join(",")})` : "";
     return devOut({ summary: `${ac.elements.length}/${total}${moreNote} ${total === 1 ? "elemento" : "elementos"}${ac.autoCompact ? " (compact-campos)" : ""}${pageNote}${omitNote}${foldedNote}${dupeNote}${autoNote}${overlayNote}${fallbackNote}${focusNote}${ubAlertsHint()}`, data: { elements: ac.elements, compact: ac.autoCompact, compactFields: ac.dropped, omitted: junk, bytes: ac.bytes, ...pageData, ...(overlay && overlay.more ? { more: true } : {}), ...overlayData }, telemetry: { execution_time_ms: Date.now() - t0 } });
   },
@@ -945,7 +946,7 @@ reg("cv_ubrowser_act", {
         if (e.kind === "promise") return `[unhandled] ${e.text || ""}`;
         return `[${e.level || e.kind || "?"}] ${e.text || ""}`;
       });
-      const body = lines.join("\n").slice(0, 6000);
+      const body = lines.join("\n").slice(0, 4000);
       return devOut({ summary: `[console ${d.filter || "all"}] ${entries.length} entrada(s)${d.total > entries.length ? ` (de ${d.total})` : ""}`, data: { action: "console", hooked: true, filter: d.filter, count: entries.length, text: body, entries: entries.slice(0, 30) }, telemetry: { execution_time_ms: Date.now() - t0 } });
     }
     if (a.action === "tooltip") {

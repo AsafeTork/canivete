@@ -1,8 +1,4 @@
-// canivete — perfil autônomo do dono + vault de segredos locais.
-// O perfil (agent-profile.json) é a fonte única da carta de autonomia injetada no
-// `instructions` do MCP e nas tasks. O vault (secrets.json, mode 600) é legível por
-// todos os agentes locais: cv_secrets use devolve o valor só a quem precisa na tarefa;
-// listagens nunca expõem valor. Ver docs/AGENTE-AUTONOMO.md.
+// id: agent — perfil autônomo do dono + vault de segredos
 import { readFileSync, existsSync, mkdirSync, chmodSync } from "node:fs";
 import { dirname } from "node:path";
 import { reg, out, devOut, atomicWriteFile, agentProfilePath, secretsPath, loadAgentProfile, agentCharter } from "./ctx.mjs";

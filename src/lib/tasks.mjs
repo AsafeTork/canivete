@@ -1,4 +1,4 @@
-// canivete — orquestração: spawn de subagentes (runner plugável) + mailbox + todos + meta(skills)
+// id: tasks — orquestração de subagentes + mailbox + todos
 import { spawn, execFileSync } from "node:child_process";
 import { mkdir, writeFile, unlink, stat } from "node:fs/promises";
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync, watch } from "node:fs";
@@ -759,7 +759,7 @@ if (!model && isOpencode) {
           if (pollBusy) { schedule(pollDelay); return; } pollBusy = true; let progressed = false;
           try {
             entry.lastActivityAt = new Date().toISOString();
-            const partial = pollCached(`txt:${sid}`, 5000, () => getSessionAssistantText(sid));
+            const partial = pollCached(`txt:${sid}`, 5000, () => sessReplyText(sid));
             if (partial) { if (partial.length !== (entry.tailRaw || "").length) progressed = true; entry.tailRaw = partial.slice(-8000); }
             try { const now = Date.now(); const grown = (entry.tailRaw || "").length > (entry.lastPushLen || 0); if (grown && now - (entry.lastPushAt || 0) > 25000) { entry.lastPushAt = now; entry.lastPushLen = (entry.tailRaw || "").length; entry.tools = pollCached(`tools:${sid}`, 5000, () => getSessionTools(sid)); persistTask(entry).catch((e) => logWarn(`persist progress falhou ${id}: ${e?.message || e}`)); sendToHost({ method: "notifications/message", params: { level: "info", logger: "canivete", data: `task ${id} (${description || ""}) — andando [${entry.tools.slice(-4).join(", ") || "iniciando"}]\n${(entry.tailRaw || "").slice(-600)}` } }); }
             } catch (e) { logWarn(`poll push falhou ${id}: ${e?.message || e}`); }
@@ -907,7 +907,7 @@ if (!model && isOpencode) {
           if (!sessionId) { pollBusy = false; pollDelay = nextPollDelay(pollDelay); schedulePoll(pollDelay); return; }
           entry.sessionId = sessionId;
           entry.lastActivityAt = new Date().toISOString();
-          const partial = pollCached(`txt:${sessionId}`, 5000, () => getSessionAssistantText(sessionId));
+          const partial = pollCached(`txt:${sessionId}`, 5000, () => sessReplyText(sessionId));
           if (partial) {
             if (partial.length !== (entry.tailRaw || "").length) progressed = true;
             entry.tailRaw = partial.slice(-8000);
@@ -1001,7 +1001,7 @@ function findSessionByTitle(taskId) {
   return id;
 }
 
-function getSessionAssistantText(sessionId) {
+function sessReplyText(sessionId) {
   if (!sessionId) return "";
   const rows = opencodeDbQuery(
     `SELECT json_extract(p.data,'$.text') as txt FROM part p WHERE p.session_id='${escapeSql(sessionId)}' AND json_extract(p.data,'$.type')='text' ORDER BY p.time_created`
@@ -1032,7 +1032,7 @@ async function settleSession(sessionId, maxMs = 15000) {
   let lastSig = "", stableSince = Date.now();
   while (Date.now() - t0 < maxMs) {
     try {
-      text = getSessionAssistantText(sessionId);
+      text = sessReplyText(sessionId);
       parts = getSessionParts(sessionId);
     } catch (e) { logWarn(`settle read falhou ${sessionId}: ${e?.message || e}`); }
     if (text) return { text, parts };
@@ -1108,7 +1108,7 @@ async function finalizeDetachedIfDead(id) {
   const ageMs = Date.now() - new Date(t.startedAt).getTime();
   // task velha (>10min): o flush do DB já passou há muito — sem settle de 30s
   const settled = sessionId
-    ? (ageMs > 600000 ? { text: getSessionAssistantText(sessionId), parts: [] } : await settleSession(sessionId))
+    ? (ageMs > 600000 ? { text: sessReplyText(sessionId), parts: [] } : await settleSession(sessionId))
     : { text: "", parts: [] };
   let responseText = settled.text;
   const toolCalls = sessionId ? getSessionTools(sessionId) : [];

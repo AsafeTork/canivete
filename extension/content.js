@@ -1,3 +1,4 @@
+// id: content — content script: snapshot/overview/read/act na página do dono
 // UBrowser Bridge — content script (mundo isolado).
 // Executa leitura e ações simples no DOM da página logada.
 function cssPath(el) {
@@ -433,7 +434,7 @@ function ubFingerprintCapture(sel, el) {
 }
 // Re-resolve por texto/papel no DOM vivo (lista virtualizada recicla nós: o seletor
 // antigo pode casar outro nó ou nada, mas o texto/papel identifica o item real).
-function ubFindByFingerprintLive(fp) {
+function ubFindByFpLive(fp) {
   try {
     if (!fp || (!fp.text && !fp.role)) return null;
     return ubFindByFp(fp, ubShadowQueryAll("*").slice(0, 400));
@@ -451,7 +452,7 @@ function ubDiagnoseVanish(sel) {
     } catch {}
     if (!fp || (!fp.text && !fp.role)) return ubVanishClassify({ everFound: false });
     let cand = null;
-    try { cand = ubFindByFingerprintLive(fp); } catch { cand = null; }
+    try { cand = ubFindByFpLive(fp); } catch { cand = null; }
     if (cand) {
       const info = { everFound: true, connected: true, found: true, hasBox: false, inViewport: false, displayNone: false, visibilityHidden: false };
       try {
@@ -508,7 +509,7 @@ async function findElResilient(sel) {
       try { el = (i === 0) ? first : findEl(sel); } catch { el = null; }
       if (!el && UB_LAST_FP) {
         try {
-          const f = ubFindByFingerprintLive(UB_LAST_FP);
+          const f = ubFindByFpLive(UB_LAST_FP);
           if (f) { el = f; outcome = "recycled"; }
         } catch {}
       }
@@ -524,7 +525,7 @@ async function findElResilient(sel) {
       try { re = findEl(sel); } catch { re = null; }
       if (!re && UB_LAST_FP) {
         try {
-          const f2 = ubFindByFingerprintLive(UB_LAST_FP);
+          const f2 = ubFindByFpLive(UB_LAST_FP);
           if (f2) { re = f2; outcome = "recycled"; }
         } catch {}
       }
@@ -832,7 +833,7 @@ async function elCenterFresh(sel, tries = 3) {
       try { el = findEl(sel); } catch { el = null; }
       if (!el && UB_LAST_FP) {
         try {
-          const f = ubFindByFingerprintLive(UB_LAST_FP);
+          const f = ubFindByFpLive(UB_LAST_FP);
           if (f) { el = f; recycled = true; }
         } catch {}
       }
@@ -843,7 +844,7 @@ async function elCenterFresh(sel, tries = 3) {
       try { re = findEl(sel); } catch { re = null; }
       if (!re && UB_LAST_FP) {
         try {
-          const f2 = ubFindByFingerprintLive(UB_LAST_FP);
+          const f2 = ubFindByFpLive(UB_LAST_FP);
           if (f2) { re = f2; recycled = true; }
         } catch {}
       }
@@ -1723,7 +1724,7 @@ function ubSnapshotItem(el, needBox = true) {
   }
   return out;
 }
-function ubSnapshotCollectRaw(limit = 120, needBox = true) {
+function ubSnapCollect(limit = 120, needBox = true) {
   const cap = Math.min(Math.max(Number(limit) || 120, 10), 2000);
   // perfura shadow DOM aberto: interativos dentro de web components aparecem (antes: invisíveis).
   // h1-h6 NÃO entram: não são clicáveis e ocupavam slots do teto de 120 (28/120 no bench);
@@ -1779,7 +1780,7 @@ function ubFillBoxLazy(items) {
   return items;
 }
 // Containers com scroll real (listas virtualizadas reciclam nós — sem scroll só vemos o viewport).
-function ubFindVirtualContainers(hintSel) {
+function ubFindVirt(hintSel) {
   const out = [];
   const push = (el) => { if (el && !out.includes(el) && out.length < 3) out.push(el); };
   if (hintSel) {
@@ -1847,7 +1848,7 @@ function ubRafKick(cont) {
 async function ubFindVirtualized({ needle, pages = 100, container = null, fast = false, lim = 20000 } = {}) {
   const maxPages = Math.min(Math.max(Number(pages) || 100, 1), 100);
   UB_FIND_TRUNC = false;
-  const targets = ubFindVirtualContainers(container).slice(0, 3);
+  const targets = ubFindVirt(container).slice(0, 3);
   ubSnapHintVirtual(targets);
   if (!fast && (targets.length || document.readyState !== "complete")) {
     try { await ubSettle({ timeout: 1200, quiet: 200 }); } catch {}
@@ -1910,7 +1911,7 @@ async function ubFindVirtualized({ needle, pages = 100, container = null, fast =
   } catch {}
   return [];
 }
-async function ubSnapshotVirtualized({ pages = 5, container = null, limit = 120, match = "", fast = false } = {}) {
+async function ubSnapVirtual({ pages = 5, container = null, limit = 120, match = "", fast = false } = {}) {
   const matchMode = String(match ?? "").trim().length > 0;
   // find precisa enxergar a página inteira: teto de 120/300 escondia alvos no fim de páginas
   // grandes e o servidor devolvia "nada". Fora do find, 120 segue o teto do contrato.
@@ -1921,7 +1922,7 @@ async function ubSnapshotVirtualized({ pages = 5, container = null, limit = 120,
   if (matchMode) return await ubFindVirtualized({ needle, pages: Number(pages) || 100, container, fast, lim: 20000 });
   // settle só quando pode haver hidratação/lista virtual: página estática com readyState
   // complete não ganha 1,2s de espera (snapshot caía de ~2s p/ ~0,3s no bench).
-  const targets = ubFindVirtualContainers(container).slice(0, 3); // nota: máx 3 containers (se maior, para aqui)
+  const targets = ubFindVirt(container).slice(0, 3); // nota: máx 3 containers (se maior, para aqui)
   ubSnapHintVirtual(targets);
   if (!fast && (targets.length || document.readyState !== "complete")) {
     try { await ubSettle({ timeout: 1200, quiet: 200 }); } catch {}
@@ -1935,7 +1936,7 @@ async function ubSnapshotVirtualized({ pages = 5, container = null, limit = 120,
   // 1ª coleta SEMPRE (topo da página). Sem ela, página curta/não rolável devolvia 0
   // elementos (regressão real: snapshot vazio num HTML de 4 linhas) e lista virtual
   // perdia a primeira dobra, porque o loop rolava antes de coletar.
-  push(ubSnapshotCollectRaw(lim, false));
+  push(ubSnapCollect(lim, false));
   const beforeSnap = seen.size;
   let movedSnap = false, endReached = false;
   // Aba de fundo + lista virtual sem shim: rolar agora só travaria o renderPending da
@@ -1953,7 +1954,7 @@ async function ubSnapshotVirtualized({ pages = 5, container = null, limit = 120,
       try { window.scrollBy(0, 1); } catch {}
       ubRafKick(null);
       await ubSleep(80);
-      push(ubSnapshotCollectRaw(lim, false));
+      push(ubSnapCollect(lim, false));
       try { window.scrollBy(0, -1); } catch {}
     }
   } else {
@@ -1969,12 +1970,12 @@ async function ubSnapshotVirtualized({ pages = 5, container = null, limit = 120,
         // flush do shim renderiza síncrono: 1 frame basta; se não cresceu, aí sim espera DOM.
         await ubSleep(12);
         let beforePage = seen.size;
-        push(ubSnapshotCollectRaw(lim, false));
+        push(ubSnapCollect(lim, false));
         let grew = seen.size > beforePage;
         if (!grew) {
           await ubSettle({ timeout: 400, quiet: 100 });
           beforePage = seen.size;
-          push(ubSnapshotCollectRaw(lim, false));
+          push(ubSnapCollect(lim, false));
           grew = seen.size > beforePage;
         }
         let cur = 0, max = 0;
@@ -2437,7 +2438,7 @@ function ubElemResolve(e) {
   try {
     let el = null;
     try { el = findEl(e.selector); } catch {}
-    if (!el && e.fingerprint) { try { el = ubFindByFingerprintLive(e.fingerprint); } catch {} } // SPA reciclou o nó: acha pelo texto/papel
+    if (!el && e.fingerprint) { try { el = ubFindByFpLive(e.fingerprint); } catch {} } // SPA reciclou o nó: acha pelo texto/papel
     return el;
   } catch { return null; }
 }
@@ -3051,41 +3052,48 @@ function ubPageOverview(max = 35, offset = 0, order = "action", goal = "") {
   // inteiro concatenava o menu todo (80 chars de lixo por landmark, sem dizer nada).
   const landmarkName = (el) => String(el.getAttribute?.("aria-label") || el.querySelector?.("h1,h2,h3")?.innerText || el.querySelector?.("a,button")?.innerText || "").replace(/\s+/g, " ").trim().slice(0, 60);
   const landmarks = [...document.querySelectorAll("main,nav,header,footer,aside,[role=main],[role=navigation],[role=search],[role=dialog]")].filter(visible).map((el) => ({ role: ubAriaRole(el) || el.tagName.toLowerCase(), name: landmarkName(el), selector: cssPath(el) }));
-  return { page: { title: document.title, url: location.href, readyState: document.readyState, lang: document.documentElement.lang || "", viewport: { width: innerWidth, height: innerHeight }, scroll: { x: scrollX, y: scrollY } }, headings, headingsTotal: allHeadings.length, landmarks, forms: [...document.forms].filter(visible).map((form) => ({ name: textOf(form, 80), selector: cssPath(form), fields: form.querySelectorAll("input,select,textarea,[contenteditable=true]").length })), controls: pageControls, controlsTotal, ...(controlsTotal < rawControls.length ? { allControls: rawControls.length } : {}), controlsOffset: start, controlsOmitted: Math.max(0, controlsTotal - start - pageControls.length), nextOffset: start + pageControls.length < controlsTotal ? start + pageControls.length : null, ...(goal ? { goal: String(goal).slice(0, 120), goalMatched: matches.length > 0, matches } : {}), overlays: ubOverlayState() };
+  // identidade barata do dono logado (header apenas, ~0ms): evita agir na conta errada
+  let who = "";
+  try {
+    const cand = document.querySelector('a[aria-label*="Google Account" i] img[alt], a[aria-label*="Google Account" i], img[alt*="Google Account" i], [data-testid*="avatar" i] img[alt], header img[alt*="@"]');
+    const rawWho = cand ? String(cand.getAttribute("alt") || cand.getAttribute("aria-label") || cand.getAttribute("title") || "") : "";
+    who = rawWho.replace(/\s+/g, " ").trim().slice(0, 60);
+  } catch {}
+  return { page: { title: document.title, url: location.href, readyState: document.readyState, ...(who ? { who } : {}), lang: document.documentElement.lang || "", viewport: { width: innerWidth, height: innerHeight }, scroll: { x: scrollX, y: scrollY } }, headings, headingsTotal: allHeadings.length, landmarks, forms: [...document.forms].filter(visible).map((form) => ({ name: textOf(form, 80), selector: cssPath(form), fields: form.querySelectorAll("input,select,textarea,[contenteditable=true]").length })), controls: pageControls, controlsTotal, ...(controlsTotal < rawControls.length ? { allControls: rawControls.length } : {}), controlsOffset: start, controlsOmitted: Math.max(0, controlsTotal - start - pageControls.length), nextOffset: start + pageControls.length < controlsTotal ? start + pageControls.length : null, ...(goal ? { goal: String(goal).slice(0, 120), goalMatched: matches.length > 0, matches } : {}), overlays: ubOverlayState() };
 }
 
-var ubProgressPanelState = globalThis.__ubProgressPanelState || { active: false, collapsed: false, steps: [], annotations: [], title: "Canivete", message: "" };
-delete ubProgressPanelState.messages; delete ubProgressPanelState.delivery; delete ubProgressPanelState.agentSessionId;
-globalThis.__ubProgressPanelState = ubProgressPanelState;
+var ubPanelState = globalThis.__ubPanelState || { active: false, collapsed: false, steps: [], annotations: [], title: "Canivete", message: "" };
+delete ubPanelState.messages; delete ubPanelState.delivery; delete ubPanelState.agentSessionId;
+globalThis.__ubPanelState = ubPanelState;
 // Remove a chat panel left by an older extension build on an already-open page.
 try { document.getElementById("ubrowser-companion")?.remove(); } catch {}
 try { delete globalThis.__ubCompanionState; } catch {}
-var ubProgressPanelTouched = false;
-function ubProgressPanelPersist() {
+var ubPanelTouched = false;
+function ubPanelPersist() {
   try {
-    ubProgressPanelTouched = true;
-    const state = { active: ubProgressPanelState.active, collapsed: ubProgressPanelState.collapsed, title: ubProgressPanelState.title, message: ubProgressPanelState.message, steps: ubProgressPanelState.steps };
-    chrome.runtime.sendMessage({ __ubProgressPanelStateSet: state }).catch(() => {});
+    ubPanelTouched = true;
+    const state = { active: ubPanelState.active, collapsed: ubPanelState.collapsed, title: ubPanelState.title, message: ubPanelState.message, steps: ubPanelState.steps };
+    chrome.runtime.sendMessage({ __ubPanelStateSet: state }).catch(() => {});
   } catch {}
 }
-function ubProgressPanelRestore() {
+function ubPanelRestore() {
   try {
-    chrome.runtime.sendMessage({ __ubProgressPanelStateGet: true }).then((result) => {
-      if (ubProgressPanelTouched || !result?.ok || !result.state) return;
-      Object.assign(ubProgressPanelState, result.state);
-      delete ubProgressPanelState.messages; delete ubProgressPanelState.delivery; delete ubProgressPanelState.agentSessionId;
-      ubProgressPanelState.annotations = [];
-      ubProgressPanelPersist(); // overwrites any session storage left by the old chat panel
-      if (ubProgressPanelState.active) ubProgressPanelRender();
+    chrome.runtime.sendMessage({ __ubPanelStateGet: true }).then((result) => {
+      if (ubPanelTouched || !result?.ok || !result.state) return;
+      Object.assign(ubPanelState, result.state);
+      delete ubPanelState.messages; delete ubPanelState.delivery; delete ubPanelState.agentSessionId;
+      ubPanelState.annotations = [];
+      ubPanelPersist(); // overwrites any session storage left by the old chat panel
+      if (ubPanelState.active) ubPanelRender();
     }).catch(() => {});
   } catch {}
 }
-function ubProgressPanelRefreshMarks() {
+function ubPanelMarks() {
   try {
     const root = document.getElementById("ubrowser-progress-panel")?.shadowRoot;
     const marks = root?.querySelector(".marks"); if (!marks) return;
     marks.replaceChildren();
-    for (const item of (ubProgressPanelState.annotations || [])) {
+    for (const item of (ubPanelState.annotations || [])) {
       try {
         const el = item.selector ? findEl(String(item.selector)) : null; if (!el) continue;
         const r = el.getBoundingClientRect(); if (!r.width || !r.height) continue;
@@ -3099,12 +3107,12 @@ function ubProgressPanelRefreshMarks() {
 }
 if (!globalThis.__ubProgressPanelListeners) {
   globalThis.__ubProgressPanelListeners = true;
-  try { document.addEventListener("scroll", ubProgressPanelRefreshMarks, { capture: true, passive: true }); window.addEventListener("resize", ubProgressPanelRefreshMarks, { passive: true }); } catch {}
+  try { document.addEventListener("scroll", ubPanelMarks, { capture: true, passive: true }); window.addEventListener("resize", ubPanelMarks, { passive: true }); } catch {}
 }
-function ubProgressPanelRender() {
+function ubPanelRender() {
   try {
     let host = document.getElementById("ubrowser-progress-panel");
-    if (!ubProgressPanelState.active) { host?.remove(); return { ok: true, active: false }; }
+    if (!ubPanelState.active) { host?.remove(); return { ok: true, active: false }; }
     if (!host) { host = document.createElement("div"); host.id = "ubrowser-progress-panel"; document.documentElement.appendChild(host); }
     const root = host.shadowRoot || host.attachShadow({ mode: "open" });
     const make = (tag, className, text) => {
@@ -3118,19 +3126,19 @@ function ubProgressPanelRender() {
       :host{all:initial;color-scheme:dark}*,*::before,*::after{box-sizing:border-box}.stage{position:fixed;inset:0;z-index:2147483646;pointer-events:none;font:14px/1.45 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#f3f4ef;isolation:isolate}.scrim{position:fixed;inset:0;z-index:0;pointer-events:none;background:rgba(7,9,8,.18);backdrop-filter:brightness(.72) saturate(.72) blur(1px)}.panel{pointer-events:auto;position:fixed;z-index:1;right:0;top:0;bottom:0;width:min(420px,100vw);height:100dvh;display:flex;flex-direction:column;background:rgba(14,17,15,.96);border-left:1px solid #3a4037;box-shadow:-24px 0 72px #0007;overflow:hidden;backdrop-filter:blur(20px)}header{height:56px;flex:none;display:flex;align-items:center;gap:12px;padding:0 16px;border-bottom:1px solid #30352e}header strong{flex:1;font-size:14px;font-weight:600;letter-spacing:-.2px;color:#f6f7f2}.live{width:7px;height:7px;border-radius:50%;background:#c7f36b;box-shadow:0 0 10px #c7f36688}button{font:inherit;cursor:pointer;color:#eef0e8;background:transparent;border:0;border-radius:6px;padding:8px 10px}button:hover{background:#272c25}button:focus-visible{outline:2px solid #c7f36b;outline-offset:2px}.body{min-height:0;flex:1;display:flex;flex-direction:column;gap:0}.status{padding:12px 16px;color:#c9cec4;font-size:12px;white-space:pre-wrap;border-bottom:1px solid #252a24}.plan{max-height:150px;overflow:auto;padding:12px 16px;border-bottom:1px solid #252a24}.plan[hidden]{display:none}.plan-label{margin-bottom:8px;color:#929a8c;font-size:10px;letter-spacing:.08em;text-transform:uppercase}.steps{list-style:none;margin:0;padding:0;display:grid;gap:4px}.steps li{display:flex;align-items:center;gap:8px;color:#aab0a4;font-size:12px}.steps li.active{color:#f1f3eb}.steps li.done{color:#aebe99}.steps li.error{color:#ff9b89}.badge{width:16px;height:16px;flex:none;display:grid;place-items:center;color:#aab0a4;font-size:11px}.steps li.active .badge{color:#c7f36b}.collapsed .body{display:none}.stage.is-collapsed .scrim{opacity:0}.stage.is-collapsed .panel{top:10px;right:10px;bottom:auto;width:min(250px,calc(100vw - 20px));height:56px;border:1px solid #434a3d;border-radius:10px}.mark{position:fixed;border:2px solid #c7f36b;border-radius:3px;background:#c7f36b18;box-shadow:0 0 0 2px #1118;pointer-events:none}.mark span{position:absolute;left:-2px;top:-24px;white-space:nowrap;background:#c7f36b;color:#12160d;border-radius:3px;padding:3px 7px;font-size:11px;font-weight:650;max-width:240px;overflow:hidden;text-overflow:ellipsis}@media(max-width:560px){.panel{width:100vw}.stage.is-collapsed .panel{width:min(250px,calc(100vw - 20px))}}
     `;
     const stage = make("div", "stage"), scrim = make("div", "scrim"), panel = make("section", "panel");
-    if (ubProgressPanelState.collapsed) stage.classList.add("is-collapsed");
-    if (ubProgressPanelState.collapsed) panel.classList.add("collapsed");
-    const header = make("header"), live = make("span", "live"), title = make("strong", "", ubProgressPanelState.title || "Canivete");
+    if (ubPanelState.collapsed) stage.classList.add("is-collapsed");
+    if (ubPanelState.collapsed) panel.classList.add("collapsed");
+    const header = make("header"), live = make("span", "live"), title = make("strong", "", ubPanelState.title || "Canivete");
     live.setAttribute("aria-hidden", "true");
     const minimize = make("button", "min", "−"); minimize.type = "button"; minimize.setAttribute("aria-label", "Minimizar painel");
     const close = make("button", "close", "×"); close.type = "button"; close.setAttribute("aria-label", "Fechar painel");
     header.append(live, title, minimize, close);
-    const body = make("div", "body"), status = make("div", "status", ubProgressPanelState.message || "Canivete em ação");
+    const body = make("div", "body"), status = make("div", "status", ubPanelState.message || "Canivete em ação");
     status.setAttribute("aria-live", "polite");
-    const plan = make("section", "plan"); plan.hidden = !(ubProgressPanelState.steps || []).length;
+    const plan = make("section", "plan"); plan.hidden = !(ubPanelState.steps || []).length;
     const planLabel = make("div", "plan-label", "Em andamento"), list = make("ol", "steps");
     plan.append(planLabel, list);
-    for (const [i, step] of (ubProgressPanelState.steps || []).entries()) {
+    for (const [i, step] of (ubPanelState.steps || []).entries()) {
       const li = make("li", step.status || "pending"), badge = make("span", "badge"), label = make("span", "", step.label || `Passo ${i + 1}`);
       badge.textContent = step.status === "done" ? "✓" : step.status === "active" ? "•" : step.status === "error" ? "!" : step.status === "skipped" ? "–" : String(i + 1);
       li.append(badge, label); list.appendChild(li);
@@ -3139,27 +3147,27 @@ function ubProgressPanelRender() {
     const marks = make("div", "marks");
     stage.append(scrim, panel, marks); panel.append(header, body);
     root.replaceChildren(style, stage);
-    ubProgressPanelRefreshMarks();
-    minimize.onclick = () => { ubProgressPanelState.collapsed = !ubProgressPanelState.collapsed; ubProgressPanelPersist(); ubProgressPanelRender(); };
-    close.onclick = () => { ubProgressPanelState.active = false; ubProgressPanelPersist(); host.remove(); };
+    ubPanelMarks();
+    minimize.onclick = () => { ubPanelState.collapsed = !ubPanelState.collapsed; ubPanelPersist(); ubPanelRender(); };
+    close.onclick = () => { ubPanelState.active = false; ubPanelPersist(); host.remove(); };
     return { ok: true, active: true };
   } catch (error) { return { ok: false, error: String(error?.message || error).slice(0, 240) }; }
 }
-function ubProgressPanelCommand(args = {}) {
-  const mode = String(args.mode || "open"); if (mode === "close") { ubProgressPanelState.active = false; ubProgressPanelPersist(); ubProgressPanelRender(); return { open: false }; }
-  ubProgressPanelState.active = true; if (args.title) ubProgressPanelState.title = String(args.title).slice(0, 100);
-  if (args.message !== undefined) ubProgressPanelState.message = String(args.message).slice(0, 1000);
-  if (Array.isArray(args.steps)) ubProgressPanelState.steps = args.steps.map((step) => ({ label: String(step.label || "Passo").slice(0, 120), status: ["pending", "active", "done", "error", "skipped"].includes(step.status) ? step.status : "pending" }));
-  if (args.stepIndex != null && ubProgressPanelState.steps[Number(args.stepIndex)]) {
-    const current = ubProgressPanelState.steps[Number(args.stepIndex)];
+function ubPanelCmd(args = {}) {
+  const mode = String(args.mode || "open"); if (mode === "close") { ubPanelState.active = false; ubPanelPersist(); ubPanelRender(); return { open: false }; }
+  ubPanelState.active = true; if (args.title) ubPanelState.title = String(args.title).slice(0, 100);
+  if (args.message !== undefined) ubPanelState.message = String(args.message).slice(0, 1000);
+  if (Array.isArray(args.steps)) ubPanelState.steps = args.steps.map((step) => ({ label: String(step.label || "Passo").slice(0, 120), status: ["pending", "active", "done", "error", "skipped"].includes(step.status) ? step.status : "pending" }));
+  if (args.stepIndex != null && ubPanelState.steps[Number(args.stepIndex)]) {
+    const current = ubPanelState.steps[Number(args.stepIndex)];
     if (!(mode === "complete" && current.status === "error")) current.status = mode === "complete" ? "done" : "active";
   }
-  if (Array.isArray(args.annotations)) ubProgressPanelState.annotations = args.annotations.slice(0, 30).map((item) => ({ selector: String(item.selector || "").slice(0, 500), label: String(item.label || "Alvo").slice(0, 100), color: String(item.color || "").slice(0, 30) }));
-  ubProgressPanelPersist();
-  const rendered = ubProgressPanelRender();
-  return { open: true, steps: ubProgressPanelState.steps.length, annotations: ubProgressPanelState.annotations.length, rendered: rendered?.ok === true, ...(rendered?.error ? { renderError: rendered.error } : {}) };
+  if (Array.isArray(args.annotations)) ubPanelState.annotations = args.annotations.slice(0, 30).map((item) => ({ selector: String(item.selector || "").slice(0, 500), label: String(item.label || "Alvo").slice(0, 100), color: String(item.color || "").slice(0, 30) }));
+  ubPanelPersist();
+  const rendered = ubPanelRender();
+  return { open: true, steps: ubPanelState.steps.length, annotations: ubPanelState.annotations.length, rendered: rendered?.ok === true, ...(rendered?.error ? { renderError: rendered.error } : {}) };
 }
-ubProgressPanelRestore();
+ubPanelRestore();
 
 // boot: re-aplica os highlights dos reports abertos deste site (cache do background, TTL 60s)
 try {
@@ -3174,7 +3182,7 @@ chrome.runtime.onMessage.addListener(((myN) => (msg, _sender, reply) => {  if (m
     if (msg.cmd === "ping") { reply({ ok: true, data: { v: UB_V } }); return; }
     if (msg.cmd === "state") { reply({ ok: true, data: { title: document.title, url: location.href } }); return; }
     if (msg.cmd === "overview") { reply({ ok: true, data: ubPageOverview(a.max, a.offset, a.order, a.goal) }); return; }
-    if (msg.cmd === "panel") { reply({ ok: true, data: ubProgressPanelCommand(a) }); return; }
+    if (msg.cmd === "panel") { reply({ ok: true, data: ubPanelCmd(a) }); return; }
     if (msg.cmd === "read") {
       // settle antes de coletar: SPA hidrata depois do idle; sem isso lê esqueleto (BulkMD: 60%→95%).
       // Auto: página completa com texto já visível pula (goto/act já assentaram); settle:true força.
@@ -3253,7 +3261,7 @@ chrome.runtime.onMessage.addListener(((myN) => (msg, _sender, reply) => {  if (m
         UB_SNAP_END = false;
         UB_SNAP_MORE = false;
         const match = a.match ?? a.query ?? a.text ?? "";
-        const data = await ubSnapshotVirtualized({ pages: a.pages, container: a.container, limit: 120, match });
+        const data = await ubSnapVirtual({ pages: a.pages, container: a.container, limit: 120, match });
         let overlay = null;
         try { overlay = ubOverlayState(); } catch { overlay = { open: false, kind: "", label: "", count: 0 }; }
         if (UB_SNAP_HINT) overlay = { ...(overlay || {}), needsShim: true };
@@ -3270,7 +3278,7 @@ chrome.runtime.onMessage.addListener(((myN) => (msg, _sender, reply) => {  if (m
       } catch (e) {
         // Fallback: coleta single-pass original (mesmo formato {items, overlay}).
         try {
-          const fb = ubSnapshotCollectRaw(120).map((it, i) => ({ ref: i, ...it }));
+          const fb = ubSnapCollect(120).map((it, i) => ({ ref: i, ...it }));
           let overlayFb = null;
           try { overlayFb = ubOverlayState(); } catch { overlayFb = { open: false, kind: "", label: "", count: 0 }; }
           // fallback silencioso escondia bug real (push indefinido = todo snapshot single-pass).

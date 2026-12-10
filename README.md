@@ -1,6 +1,6 @@
 # Canivete — MCP universal com ferramentas simples e precisas
 
-Toolkit MCP para qualquer cliente compatível, Node 22+ e zero dependências. O catálogo principal expõe **36 tools**, agrupadas por intenção; cada tool aceita um `action`, `source` ou `detail` para especializar a operação. A família opcional de tarefas adiciona quatro tools quando `CANIVETE_TASK_ENABLE=1`.
+Toolkit MCP para qualquer cliente compatível, Node 22+ e zero dependências. O catálogo principal expõe **41 tools**, agrupadas por intenção; cada tool aceita um `action`, `source` ou `detail` para especializar a operação. A família opcional de tarefas adiciona quatro tools quando `CANIVETE_TASK_ENABLE=1`. Documentação central em [docs/README.md](docs/README.md).
 
 O catálogo é gerado do registro real em [docs/TOOLS.md](docs/TOOLS.md). Em runtime, comece por `cv_help {}` para ver capacidades ou `cv_help {query:"...", detail:true}` para escolher e entender uma operação. Os antigos nomes `cv_*` continuam aceitos como aliases internos, mas não aparecem no catálogo anunciado ao modelo.
 

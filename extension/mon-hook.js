@@ -1,3 +1,4 @@
+// id: mon — hook de observabilidade em mundo MAIN (console/rede/erros)
 // ubrowser — hook de observabilidade (mundo MAIN, idempotente).
 // Captura console (5 níveis) + erros JS + fetch/XHR (status+corpo capado).
 // Injetado via executeScript (world MAIN) no ensureContent — sem permissão nova.

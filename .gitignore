@@ -1,4 +1,5 @@
 node_modules/
+dados.tar
 wa-gateway/node_modules/
 wa-gateway/auth/
 wa-gateway/inbox.json

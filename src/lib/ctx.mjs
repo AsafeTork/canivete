@@ -1,5 +1,4 @@
-// canivete — contexto compartilhado: config universal (env), registro, helpers.
-// Universal: sem fallback de projeto; CWD = CANIVETE_CWD || cwd().
+// id: ctx — contexto compartilhado: registro, exec, perfil do agente
 import { spawn, execSync } from "node:child_process";
 import { mkdir, writeFile, unlink, stat, rename, open, chmod } from "node:fs/promises";
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync } from "node:fs";
@@ -132,7 +131,7 @@ export function loadAgentProfile() {
 export function agentCharter() { return charterText(loadAgentProfile()); }
 // Anti-auto-amplificação: perfil/vault/registro só mudam pelas tools próprias
 // (cv_agent_profile/cv_secrets/cv_services), nunca por escrita genérica de arquivo.
-export function isProtectedConfigPath(p) {
+export function isGuarded(p) {
   try {
     const abs = String(p || "").startsWith("/") ? String(p) : join(CWD, String(p || ""));
     const targets = [agentProfilePath(), secretsPath(), servicesPath()];

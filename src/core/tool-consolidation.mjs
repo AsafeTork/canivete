@@ -1,3 +1,4 @@
+// id: consol — consolidação: catálogo público + aliases legados ocultos
 // Public MCP surface: a small set of task-shaped tools over the existing executors.
 // Legacy definitions stay callable for compatibility but are hidden from tools/list.
 import { TOOLS, reg, out } from "../lib/ctx.mjs";
@@ -128,7 +129,7 @@ function markHidden(names, publicName) {
   }
 }
 
-export function installToolConsolidation() {
+export function installConsol() {
   addComposite({
     name: "cv_file_read",
     description: "Lê um arquivo, lista uma árvore ou encontra arquivos/trechos. Escolha action; para alterar conteúdo use cv_file_write; para comandos use cv_bash.",
@@ -195,7 +196,7 @@ export function installToolConsolidation() {
       { action: "screenshot", source: "cv_ubrowser_shot" },
     ],
   });
-  addAlias({ name: "cv_owner_act", source: "cv_ubrowser_act", description: "Age sem roubar foco: goto {url,snap:true,goal} retorna alvos; click/fill mostram efeito." });
+  addAlias({ name: "cv_owner_act", source: "cv_ubrowser_act", description: "Age sem roubar foco: goto {url,snap:true,goal} retorna alvos; click/fill mostram efeito. Reuse abas do grupo; feche as concluídas (limite soft 12 — o retorno avisa ao passar)." });
   addAlias({ name: "cv_owner_alerts", source: "cv_ubrowser_alerts", description: "Lê e consome alertas pendentes da sessão Chrome do dono." });
 
   addComposite({

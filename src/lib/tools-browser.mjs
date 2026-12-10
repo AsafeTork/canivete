@@ -1,4 +1,4 @@
-// canivete — tools do Chrome headless (browser_*)
+// id: browser — Chrome headless próprio via CDP (:19xxx)
 import { mkdir, writeFile, unlink, stat, rename } from "node:fs/promises";
 import { readFileSync, readdirSync, statSync, existsSync, mkdirSync } from "node:fs";
 import { join, dirname, basename } from "node:path";

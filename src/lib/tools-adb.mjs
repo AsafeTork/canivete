@@ -1,10 +1,4 @@
-// canivete — Android via ADB: conexão WiFi rápida (perfil persistente + reconexão automática)
-// e EXTRAÇÃO INTELIGENTE da tela em 1 RTT (uiautomator + dumpsys com marcadores — 1 call =
-// o que está na tela do celular, tudo estruturado), controle (tap por texto, teclado, swipe)
-// e screenshot. Doutrina: o input do adb É o toque do usuário real no Android (não há "CDP"
-// aqui — shell input é o input sintético confiável). Sem device? erro acionável com os passos de pareamento.
-// ENV: CANIVETE_ADB_BIN (binário; padrão "adb" no PATH), CANIVETE_ADB_TMO (timeout base ms,
-// 3000-60000, padrão 15000), CANIVETE_CONFIG_DIR (perfil WiFi em <config>/adb.json).
+// id: adb — Android via ADB (pareamento Wi-Fi, inspeção, ação)
 import { readFileSync, writeFileSync, mkdirSync, statSync, appendFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";

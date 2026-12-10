@@ -1,7 +1,4 @@
-// canivete — cv_report: canal de refinamento em produção.
-// Travou? Faltou tool/capacidade? Achou gargalo? NUNCA improvise em silêncio:
-// registre aqui (inbox global ~/.config/canivete/issues.jsonl) e siga pelo
-// alternativo. Sem report, o problema não existe.
+// id: report — cv_report: inbox global de refinamento
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
 import { homedir } from "node:os";

@@ -1,6 +1,4 @@
-// canivete — mídia LOCAL (ffprobe/ffmpeg no disco; nada sai da máquina — report rmvzvs4n2)
-// Análise de áudio p/ montagem de vídeo: duração, codec, loudness LUFS (ebur128) e mapa de
-// silêncios (pontos de corte). Proveniência explícita: leitura local, zero upload.
+// id: media — mídia local: análise de áudio e síntese de voz
 import { statSync, mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

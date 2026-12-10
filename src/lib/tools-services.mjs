@@ -1,7 +1,4 @@
-// canivete — registro de serviços externos (fluxo completo, sem passo faltando):
-// descobrir (configs das CLIs + gh/docker/tailscale/adb/vault) → registrar → sondar
-// (probe) → listar tools de MCP externo → chamar com timeout e auditoria sem valores.
-// Segredos nunca moram aqui: só referências env:NAME / vault:nome resolvidas na chamada.
+// id: svc — registro de serviços externos (descobrir/sondar/chamar)
 import { spawn } from "node:child_process";
 import { readFileSync, existsSync, appendFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";

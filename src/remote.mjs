@@ -1,9 +1,4 @@
-// canivete — modo remoto (Streamable HTTP) para qualquer CLI.
-// Uso: node src/server.mjs --http 19423
-// Auth: header X-Token, ?token= ou Authorization: Bearer (mesmo token da extensão).
-// Rotação do token: troque CANIVETE_TOKEN (ou o arquivo em CANIVETE_TOKEN_FILE) e reinicie o servidor — clientes passam a usar o novo token na próxima chamada.
-// Por que remoto: o host reconecta por chamada — trocar CÓDIGO nunca exige restart do opencode.
-// (Trocar CONFIG exige 1 restart: opencode lê config só no boot.)
+// id: remote — modo remoto HTTP do MCP (daemon :19423/mcp, token, health)
 import { createServer } from "node:http";
 import { readFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomBytes, randomUUID } from "node:crypto";

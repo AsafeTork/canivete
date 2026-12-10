@@ -1,8 +1,4 @@
-// canivete — tools de CODESPACE (gh CLI logado do dono): ambiente de testes universal grátis.
-// 120 core-h/mês grátis (2-core = 60h) + 15 GB storage; sem cartão. Sem repo = template blank oficial.
-// Multi-conta: account="user" usa o token DESSE usuário (gh auth token -u) sem trocar a conta ativa global.
-// Login de contas novas: cv_codespace_login dispara o device flow E tenta INSERIR o código automaticamente
-// via ubrowser (aba de fundo no Chrome logado: link com ?user_code= já pré-preenchido + clicar Continue/Authorize).
+// id: cs — Codespaces multi-conta via gh CLI
 import { reg, devOut, fallbackHint, exec, trimOut, SLEEP_RE } from "./ctx.mjs";
 import { ubSend, ubConnected, ubListExtensions } from "./ubridge.mjs";
 // infra gh (conta/token/runGh/parse) vive em gh.mjs — single source of truth compartilhada c/ cv_github (apis.mjs):

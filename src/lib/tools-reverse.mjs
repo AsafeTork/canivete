@@ -1,6 +1,4 @@
-// canivete — engenharia reversa local: ELF/APK/strings/símbolos/desmontagem/traço.
-// Usa binutils do sistema (strings/readelf/nm/objdump/ldd/strace) — nada sai da máquina.
-// radare2/Ghidra/jadx/apktool/frida não instalados são reportados, nunca fingidos.
+// id: rev — engenharia reversa local (binutils/APK/strace)
 import { statSync } from "node:fs";
 import { reg, devOut, exec, fpath, humanSize, trimOut } from "./ctx.mjs";
 

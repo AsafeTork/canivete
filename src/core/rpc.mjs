@@ -1,11 +1,7 @@
-// canivete core/rpc — dispatch JSON-RPC compartilhado (zero deps).
-// Antes: server.mjs (stdio) e remote.mjs (HTTP) duplicavam
-// initialize/ping/tools-list/tools-call + annotations.
-// O catálogo MCP entra no contexto da IA. Envie descrições curtas por padrão;
-// cv_help {query,detail:true} fornece a instrução integral quando necessária.
+// id: rpc — dispatch JSON-RPC único (stdio + HTTP)
 import { randomUUID } from "node:crypto";
-const DEFAULT_AGENT_SESSION_ID = `stdio:${randomUUID()}`;
-export const MCP_AGENT_SESSION_ID = DEFAULT_AGENT_SESSION_ID;
+const AGENT_SID = `stdio:${randomUUID()}`;
+export const MCP_AGENT_SESSION_ID = AGENT_SID;
 const READ_ONLY_RE = /read|list|glob|grep|search|fetch|status|tabs|snapshot|lookup|inspect|help|context|_todo$/i;
 const DESTRUCTIVE_RE = /write|edit|patch|bash|delete|send|fill|type|lifecycle|connect|login|task_start|task_mailbox|alerts|report|screencast|exec|todowrite|orchestrate|resolve|skill|secret|desktop/i;
 const DESTRUCTIVE_ACT_RE = /(^|_)act(_|$)/i;
@@ -38,7 +34,7 @@ function slimSchema(value) {
     .map(([key, item]) => [key, slimSchema(item)]));
 }
 
-export function buildToolsList(TOOLS, { sorted = true, annotations = false, descLen = 220 } = {}) {
+export function buildToolsList(TOOLS, { sorted = true, annotations = false, descLen = 140 } = {}) {
   const vals = [...TOOLS.values()].filter((tool) => tool.public !== false);
   if (sorted) vals.sort((a, b) => a.name.localeCompare(b.name));
   return vals.map((t) => ({
@@ -50,11 +46,11 @@ export function buildToolsList(TOOLS, { sorted = true, annotations = false, desc
 }
 
 // Dispatch único (stdio). Retorna o objeto result ou {error} p/ unknown method.
-export async function dispatchStdio(msg, TOOLS, sendToHost, agentSessionId = DEFAULT_AGENT_SESSION_ID, instructions = "") {
+export async function dispatchStdio(msg, TOOLS, sendToHost, agentSessionId = AGENT_SID, instructions = "") {
   if (msg.method?.startsWith("notifications/")) return null;
   if (msg.id === undefined || msg.id === null) return null;
   if (msg.method === "initialize") {
-    return { id: msg.id, result: { protocolVersion: msg.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" }, ...(instructions ? { instructions: String(instructions).slice(0, 6000) } : {}) } };
+    return { id: msg.id, result: { protocolVersion: msg.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" }, ...(instructions ? { instructions: String(instructions).slice(0, 4500) } : {}) } };
   }
   if (msg.method === "ping") return { id: msg.id, result: {} };
   if (msg.method === "tools/list") {
@@ -74,10 +70,10 @@ export async function dispatchStdio(msg, TOOLS, sendToHost, agentSessionId = DEF
 }
 
 // Item do batch HTTP (remote.mjs). Mesmo comportamento, formato remoto.
-export async function dispatchHttpItem(m, TOOLS, agentSessionId = DEFAULT_AGENT_SESSION_ID, instructions = "") {
+export async function dispatchHttpItem(m, TOOLS, agentSessionId = AGENT_SID, instructions = "") {
   if (!m || m.method?.startsWith("notifications/") || m.id === undefined || m.id === null) return null;
   if (m.method === "initialize") {
-    return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" }, ...(instructions ? { instructions: String(instructions).slice(0, 6000) } : {}) } };
+    return { jsonrpc: "2.0", id: m.id, result: { protocolVersion: m.params?.protocolVersion || "2024-11-05", capabilities: { tools: { listChanged: true } }, serverInfo: { name: "canivete", version: "1.0.0" }, ...(instructions ? { instructions: String(instructions).slice(0, 4500) } : {}) } };
   }
   if (m.method === "ping") return { jsonrpc: "2.0", id: m.id, result: {} };
   if (m.method === "tools/list") {

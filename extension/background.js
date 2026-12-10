@@ -1,3 +1,4 @@
+// id: bg — ponte MV3: long-poll, grupos, CDP e despacho de comandos
 // UBrowser Bridge — service worker.
 // Conecta no bridge local (MCP) via long-poll HTTP e executa comandos NESTE Chrome logado.
 // Kill switch: enabled=false pausa tudo (popup).
@@ -275,10 +276,15 @@ async function groupCaniveteTab(tabId, windowId) {
   const title = "Canivete · agente";
   const groups = await chrome.tabGroups.query({ windowId });
   let group = groups.find((item) => item.title === title);
-  if (group) await chrome.tabs.group({ tabIds: [tabId], groupId: group.id });
+  if (group) {
+    await chrome.tabs.group({ tabIds: [tabId], groupId: group.id });
+    if (group.color !== "green") {
+      try { group = await chrome.tabGroups.update(group.id, { color: "green" }); } catch {}
+    }
+  }
   else {
     const groupId = await chrome.tabs.group({ tabIds: [tabId] });
-    group = await chrome.tabGroups.update(groupId, { title, color: "purple", collapsed: false });
+    group = await chrome.tabGroups.update(groupId, { title, color: "green", collapsed: false });
   }
   if (!group) throw new Error("Chrome não criou o grupo de abas do Canivete");
   return { id: group.id, title: group.title || title, color: group.color };
@@ -465,7 +471,16 @@ async function handle(cmd, a = {}) {
         chrome.tabs.onUpdated.addListener(fn);
       });
     }
-    return { id: t.id, url: t.url || a.url, active: t.active, focused: a.focus === true, group };
+    // gestão de abas: limite soft de 12 do agente por janela + aviso no retorno
+    let agentTabs = 0;
+    try {
+      const all = await chrome.tabs.query({ windowId: t.windowId });
+      const gids = [...new Set(all.map((x) => x.groupId).filter((g) => Number.isInteger(g) && g >= 0))];
+      const gs = await Promise.all(gids.map((id) => chrome.tabGroups.get(id).catch(() => null)));
+      const agentGid = (gs.find((g) => g && g.title === "Canivete · agente") || {}).id;
+      agentTabs = agentGid == null ? 0 : all.filter((x) => x.groupId === agentGid).length;
+    } catch {}
+    return { id: t.id, url: t.url || a.url, active: t.active, focused: a.focus === true, group, agentTabs, ...(agentTabs >= 12 ? { tabLimitWarning: `grupo do agente com ${agentTabs} abas — feche as concluídas (tab.close) ou reutilize as existentes; limite soft é 12` } : {}) };
   }
   if (cmd === "tab.close") {
     if (a.mode === "close_by_prefix") {
