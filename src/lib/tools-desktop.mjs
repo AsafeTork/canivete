@@ -447,6 +447,8 @@ reg("cv_desktop", {
         let minimized = false;
         if (wid && a.minimize !== false) {
           try { const r = await exec("wmctrl", ["-i", "-b", "add,hidden", "-r", wid], { timeout: 4000, env: xenv(s) }); minimized = r.code === 0; } catch {}
+          // destaque secundário desde a abertura: abaixo da janela ativa do dono
+          if (prevId) { try { await exec("wmctrl", ["-i", "-b", "add,below", "-r", wid], { timeout: 4000, env: xenv(s) }); } catch {} }
         }
         if (prevId) { try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {} }
         const active = await activeWindow(s);

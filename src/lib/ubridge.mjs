@@ -611,7 +611,7 @@ const ubConnected = () => {
   }
   return ubLastPoll ? (now - ubLastPoll < 45000) : false;
 };
-const UB_OFF = "EXTENSÃO OFFLINE — dono: abra o Chrome (janela NORMAL, mesmo perfil, sem anônimo) com a extensão UBrowser ATIVA no popup, e peça de novo.";
+const UB_OFF = "EXTENSÃO OFFLINE — p/ abrir sem roubar foco: cv_desktop {action:\"apps\"} + {action:\"open-app\"} (reusa/minimiza); dono: extensão UBrowser ATIVA no popup (janela NORMAL, mesmo perfil, sem anônimo), e peça de novo.";
 
 function ubSend(cmd, args = {}, timeoutMs = UB_TIMEOUT_MS, target = null) {
   ubEnsure();

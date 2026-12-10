@@ -172,7 +172,7 @@ O painel completo em `http://127.0.0.1:19422/painel` mostra perfis conectados, f
 | `CANIVETE_TOKEN` / `CANIVETE_TOKEN_FILE` | `~/.config/canivete/token.txt` (autogerado) | auth da extensão |
 | `CANIVETE_BRIDGE_PORT` | `19422` | ponte da extensão (aliases: `UBROWSER_PORT`, `UB_PORT`) |
 | `CANIVETE_UB_TIMEOUT` | `60000` | timeout único da ponte ubrowser (clamp 1s–300s; mensagens mostram o valor real) |
-| `CANIVETE_UB_DISPLAY` / `CANIVETE_UB_XAUTH` | — | display/Xauthority fixos pro `status {open:true}` abrir o Chrome (auto: detecta X com WM via wmctrl; console real antes do virtual do CRD) |
+| `CANIVETE_UB_DISPLAY` / `CANIVETE_UB_XAUTH` | — | display/Xauthority fixos (auto: detecta X com WM via wmctrl; console real antes do virtual do CRD) |
 | `CANIVETE_UB_CHROME_DIR` | `~/.config/google-chrome` | diretório de perfis do Chrome do dono (valida `profile` e limpa Singleton de crash) |
 | `CANIVETE_ISSUES_FILE` | `~/.config/canivete/issues.jsonl` | inbox única de `cv_report` — aponte pro MESMO arquivo em toda instalação/usuário (ex.: `sudo -u tork` vs root) |
 | `CANIVETE_CONFIG_DIR` | `~/.config/canivete` | estado da ponte (issues-state, mon-log, tools-off, replays, elemreports) — unificar multi-instalação |

@@ -9,7 +9,7 @@ import { ubEnsure, ubSend, ubConnected, UB_OFF, ubRisk, UB_PORT, ubStats, ubAler
 import { ownerCdpSend } from "./cdp.mjs";
 import { snapLabel as ubSnapLabel, snapRole as ubSnapRole, snapHasBox as ubSnapHasBox, snapInViewport as ubSnapInViewport, snapIsEditable as ubSnapIsEditable, snapBytes as ubSnapBytes, snapFoldKey as ubSnapFoldKey, snapFold as ubSnapFold, snapDedupLinks as ubSnapDedupLinks, ubOverviewSlim } from "../core/snapshot.mjs";
 // recovery sem mudar protocolo: só texto de erro acionável (janela NORMAL, popup, token) + fallback headless
-const UB_REC = "Sem conexão? cv_owner_inspect {action:'status',open:true} abre o Chrome; confira o perfil, popup do Canivete e token ~/.config/canivete/token.txt";
+const UB_REC = "Sem conexão? confira o perfil, popup do Canivete e token ~/.config/canivete/token.txt; p/ abrir um app sem roubar foco use cv_desktop {action:\"apps\"} e depois {action:\"open-app\"} (janela reutilizada/minimizada, nunca por cima da sua)";
 const UB_FB = "Sem login? fallback headless: cv_browser_navigate / cv_browser_screenshot";
 const UB_OFF_FULL = `${UB_OFF} | ${UB_REC} | ${UB_FB}`;
 // timeout de transporte ÚNICO (const UB_TIMEOUT_MS do ubridge): mensagem mostra o valor REAL
@@ -17,7 +17,7 @@ const UB_OFF_FULL = `${UB_OFF} | ${UB_REC} | ${UB_FB}`;
 const ubTimeoutMsg = (ms = UB_TIMEOUT_MS) => `timeout ${Math.round(ms / 1000)}s — extensao nao respondeu: tente de novo ou cheque cv_ubrowser_status`;
 
 // ---- Abrir o Chrome do dono SOZINHO (doutrina: agente pode lançar em qualquer perfil) ----
-// EXTENSAO_OFFLINE não é mais beco: cv_ubrowser_status {open:true} resolve o display com WM
+// EXTENSAO_OFFLINE: abrir app passa pelo fluxo de desktop (apps+open-app, sem roubar foco); aqui so se resolve o display com WM
 // (console real primeiro — CRD :20 não tem WM), limpa Singleton de crash e lança o Chrome
 // (renderer-limit 3 do dono + restore-last-session) no perfil pedido, esperando a ponte (poll
 // com teto — sleep cego é proibido). Perfil precisa ter a extensão UBrowser carregada.
@@ -187,43 +187,14 @@ async function ubTarget(profile, tabId, tab) {
 }
 
 reg("cv_ubrowser_status", {
-  description: "Estado da ponte e perfis do Chrome logado. Use se a conexão falhar; open:true abre o Chrome. Com tab conhecido, vá direto a overview/read/act sem status e tabs prévios.",
-  inputSchema: { type: "object", properties: { open: { type: "boolean", description: "ponte offline? abre o Chrome do dono e espera conectar" }, profile: { type: "string", description: "com open: perfil Chrome (Default, Profile 1, número ou nome) com a extensão Canivete" }, wait: { type: "number", description: "teto pós-abertura em ms (default 25000)" } }, required: [] },
-  run: async ({ open, profile, wait } = {}) => {
+  description: "Estado da ponte e perfis do Chrome logado. Use se a conexão falhar; p/ abrir app sem roubar foco use cv_desktop {action:\"apps\"} + {action:\"open-app\"}. Com tab conhecido, vá direto a overview/read/act sem status e tabs prévios.",
+  inputSchema: { type: "object", properties: { profile: { type: "string", description: "perfil Chrome (Default, Profile 1, número ou nome) com a extensão Canivete" } }, required: [] },
+  run: async ({ profile } = {}) => {
     const t0 = Date.now();
     ubEnsure();
     let c = ubConnected();
     let launchNote = "";
-    if (open) { // open:true SEMPRE mira o perfil pedido — ponte conectada a OUTRO perfil não é "ok" (report rmvzvlp3r)
-      const pdir = ubNormProfile(profile);
-      const nomes = ubProfileNames();
-      if (!pdir) {
-        let dirs = [];
-        try { dirs = readdirSync(UB_CHROME_DIR).filter((d) => d === "Default" || /^Profile/.test(d)); } catch {}
-        const rot = dirs.map((d) => (nomes[d] ? `${d} (${nomes[d]})` : d)).join(", ");
-        return devOut({ status: "error", summary: `perfil "${profile}" não existe em ${UB_CHROME_DIR} — disponíveis: ${rot || "nenhum (Chrome nunca rodou?)"}`, data: { open: true, profile: String(profile) }, telemetry: { execution_time_ms: Date.now() - t0 } });
-      }
-      const rotulo = nomes[pdir] ? ` (${nomes[pdir]})` : "";
-      const normL = (x) => String(x).toLowerCase().replace(/[\s_-]/g, "");
-      const quero = [pdir, nomes[pdir]].filter(Boolean).map(normL);
-      const mLabels = ubLabelMap();
-      const casado = (ls) => ls.some((l) => quero.includes(normL(l)) || mLabels[l] === pdir); // rótulo do popup aprendido também casa (report rmvzvlp3r)
-      const antes = new Set(ubConnectedLabels().map(normL));
-      if (c && casado(ubConnectedLabels())) launchNote = ` · open ok — perfil ${pdir}${rotulo} já conectado`;
-      else {
-        const wake = !!c && !casado([...antes]); // Chrome vivo mas perfil pedido não é o conectado
-        const r = await ubOpenAndWait(pdir, Math.min(Number(wait) || 25000, 60000), wake, () => {
-          const ls = ubConnectedLabels();
-          return ubConnected() && (casado(ls) || ls.some((l) => !antes.has(normL(l)))); // match OU conexão NOVA surgida no nosso wait (é o perfil pedido)
-        });
-        c = ubConnected();
-        const ls = ubConnectedLabels();
-        const novo = ls.find((l) => !antes.has(normL(l))) || null; // conexão que SÓ pode ser o perfil que acordamos
-        if (wake && novo && !casado(ls)) ubSaveLabel(novo, pdir); // aprende rótulo-do-popup → dir (próximas chamadas por rótulo)
-        if (!c || (!casado(ls) && !(wake && novo))) return devOut({ status: "error", summary: `perfil ${pdir}${rotulo} não conectou em ${Math.round(r.ms / 1000)}s (ponte: ${ls.join(", ") || "offline"}) — o perfil tem a extensão UBrowser carregada? ${UB_REC}`, data: { open: true, display: r.display, profile: pdir, connected: c, connectedProfiles: ls }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_ubrowser_status", reason: "Re-checar: SW da extensão pode acordar 1 ciclo depois" }] });
-        launchNote = r.wake ? ` · perfil ${pdir}${rotulo} acordado pelo agente (${r.display})${novo && !casado(ls) ? ` — conectou com o rótulo "${novo}" do popup (aprendido)` : ""} — ponte em ${r.ms}ms` : ` · Chrome aberto pelo agente (${r.display}, ${pdir}) — ponte em ${r.ms}ms`;
-      }
-    }
+    const openHint = " · p/ abrir o app sem roubar foco: cv_desktop {action:\"apps\"} + {action:\"open-app\"}";
     const st = ubStats();
     const exts = Array.isArray(st.extensions) ? st.extensions : [];
     const conns = exts.filter((e) => e.connected);
@@ -241,7 +212,7 @@ reg("cv_ubrowser_status", {
     // status enxuto: o info cru da extensão (UA/tabUrls/accessMode…) duplicava dados e inflava
     // a resposta em ~3x. Fica o que decide roteamento/versão; o resto vive em cv_owner_alerts/act.
     const slimExts = exts.map((e) => ({ id: e.id, ...(e.profileLabel ? { label: e.profileLabel } : {}), connected: !!e.connected, lastPollAgoMs: e.lastPollAgoMs, queued: e.queued, ...(e.info?.bg ? { version: String(e.info.bg) } : {}), ...(e.info?.tabs != null ? { tabs: e.info.tabs } : {}) }));
-    return devOut({ status: c ? "success" : "error", summary: c ? `UBrowser pronto — ${ubPlural(conns.length, "perfil conectado", "perfis conectados")}${launchNote}` : `EXTENSÃO OFFLINE — abra sozinho: cv_ubrowser_status {open:true} (Chrome em qualquer perfil) | dono: janela NORMAL + popup ATIVO`, data: { connected: c, ...(version ? { version } : {}), ...(hints.length ? { hint: hints.join(" | ") } : {}), extensions: slimExts, bridge: { port: st.port, ...(st.queued ? { queued: st.queued } : {}), ...(st.pending ? { pending: st.pending } : {}), ...(conns.length ? {} : { lastPollAgoMs: st.lastPollAgoMs }), ...(st.expiredDropped ? { expiredDropped: st.expiredDropped } : {}) } }, telemetry: { execution_time_ms: Date.now() - t0 }, next: !c ? [{ tool: "cv_ubrowser_status", reason: "Re-checar com open:true — o agente abre o Chrome sozinho" }] : [] });
+    return devOut({ status: c ? "success" : "error", summary: c ? `UBrowser pronto — ${ubPlural(conns.length, "perfil conectado", "perfis conectados")}${launchNote}${openHint}` : `EXTENSÃO OFFLINE — p/ abrir sem roubar foco: cv_desktop {action:\"apps\"} + {action:\"open-app\"} (reusa/minimiza); dono: popup da extensão ATIVO`, data: { connected: c, ...(version ? { version } : {}), ...(hints.length ? { hint: hints.join(" | ") } : {}), extensions: slimExts, bridge: { port: st.port, ...(st.queued ? { queued: st.queued } : {}), ...(st.pending ? { pending: st.pending } : {}), ...(conns.length ? {} : { lastPollAgoMs: st.lastPollAgoMs }), ...(st.expiredDropped ? { expiredDropped: st.expiredDropped } : {}) } }, telemetry: { execution_time_ms: Date.now() - t0 }, next: !c ? [{ tool: "cv_desktop", reason: "Abrir o app sem roubar foco: apps + open-app (reusa/minimiza a janela)" }] : [] });
   },
 });
 
