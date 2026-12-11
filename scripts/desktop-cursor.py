@@ -301,9 +301,9 @@ def main():
         nonlocal visible
         stack_below_active()
         if not visible:
-            win.map()
+            # janela já nasce mapeada (fora da tela): só reposiciona — nunca remapeia
             visible = True
-            stack_below_active()  # o WM pode levantar a janela no map; reafirma depois
+            place(pos[0], pos[1])
         track_owner(force=True)
         park() if covered(pos[0], pos[1]) else place(pos[0], pos[1]) if not covered(
             pos[0], pos[1]
@@ -542,7 +542,6 @@ def main():
                     width=64,
                     height=64,
                 )
-                pulse_win.map()
                 if i == 0:
                     stack_below_active()
                 disp.flush()
@@ -834,15 +833,24 @@ def main():
         sys.stdout.flush()
 
     try:
+        # nascem UNMAPPED fora da tela: map só já estacionadas — sem flash no centro
+        win.configure(x=-100, y=-100, width=W, height=H)
+        pulse_win.configure(x=-100, y=-100, width=64, height=64)
         win.map()
         pulse_win.map()
         disp.flush()
         stack_below_active()
-        win.configure(x=-100, y=-100, width=W, height=H)
-        pulse_win.configure(x=-100, y=-100, width=64, height=64)
-        disp.flush()
+        park_all()
     except Exception:
         pass
+
+    def park_all():
+        try:
+            win.configure(x=-100, y=-100, width=W, height=H)
+            pulse_win.configure(x=-100, y=-100, width=64, height=64)
+            disp.flush()
+        except Exception:
+            pass
 
     # auto-hide: seta parada por >1,5s some sozinha (não fica por cima atrapalhando
     # quem está digitando); o watchdog só age com o loop principal bloqueado no stdin.
