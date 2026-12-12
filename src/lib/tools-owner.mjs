@@ -5,7 +5,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { sleep } from "../core/retry.mjs";
 import { reg, devOut, trimOut } from "./ctx.mjs";
-import { ubEnsure, ubSend, ubConnected, UB_OFF, ubRisk, UB_PORT, ubStats, ubAlertsPending, ubAlertsRead, ubAlertsList, ubAlertsHint, ubResolveProfile, ubListExtensions, UB_TIMEOUT_MS } from "./ubridge.mjs";
+import { ubEnsure, ubSend, ubConnected, UB_OFF, ubRisk, UB_PORT, ubStats, ubAlertsPending, ubAlertsRead, ubAlertsList, ubAlertsHint, ubResolveProfile, ubListExtensions, UB_TIMEOUT_MS, ubFocusPrev, ubFocusRestore } from "./ubridge.mjs";
 import { ownerCdpSend, cdpFocusDenied } from "./cdp.mjs";
 import { snapLabel as ubSnapLabel, snapRole as ubSnapRole, snapHasBox as ubSnapHasBox, snapInViewport as ubSnapInViewport, snapIsEditable as ubSnapIsEditable, snapBytes as ubSnapBytes, snapFoldKey as ubSnapFoldKey, snapFold as ubSnapFold, snapDedupLinks as ubSnapDedupLinks, ubOverviewSlim } from "../core/snapshot.mjs";
 // recovery sem mudar protocolo: só texto de erro acionável (janela NORMAL, popup, token) + fallback headless
@@ -764,8 +764,12 @@ reg("cv_ubrowser_act", {
     // do ownerConnect recusa em ms e a extensão abaixo responde tudo (zero cliques). tab:"trecho" casa URL/título; indisponível
     // (toggle off, consentimento pendente, trecho ambíguo) → cai p/ tab.cdp da extensão abaixo.
     if (a.action === "cdp" && !a.off && a.method) {
+      // Input.* na aba selecionada levanta a janela do Chrome (medido): sentinel
+      // de foco devolve a janela anterior do dono ao fim do comando (via 9222 idem).
+      const prevFocus = /^Input\./.test(String(a.method || "")) && a.focus !== true ? await ubFocusPrev() : null;
       try {
         const oc = await ownerCdpSend(String(a.tab ?? ""), String(a.method), a.params || {}, { focus: a.focus === true });
+        if (prevFocus) await ubFocusRestore(prevFocus);
         const res = oc.result ?? null;
         const isEval = /Runtime\.evaluate/i.test(String(a.method));
         const val = isEval && res && typeof res === "object" && res.result ? res.result.value : undefined;
@@ -1039,7 +1043,7 @@ reg("cv_ubrowser_act", {
       if ((a.action === "click" || a.action === "cursor") && d && typeof d === "object" && typeof d.verified === "boolean") {
         const wc = Array.isArray(d.whatChanged) ? d.whatChanged : [];
         const meth = d.method || d.via || "?";
-        verifyFields = { verified: d.verified, whatChanged: wc, ...(d.method || d.via ? { method: d.method || d.via } : {}), ...(Array.isArray(d.escalations) ? { escalations: d.escalations } : {}), ...(d.hiddenViewport ? { hiddenViewport: true } : {}), ...(d.noDbl ? { noDbl: true } : {}) };
+        verifyFields = { verified: d.verified, whatChanged: wc, ...(d.method || d.via ? { method: d.method || d.via } : {}), ...(Array.isArray(d.escalations) ? { escalations: d.escalations } : {}), ...(d.hiddenViewport ? { hiddenViewport: true } : {}), ...(d.noDbl ? { noDbl: true } : {}), ...(d.focusRestored ? { focusRestored: true } : {}) };
         if (d.verified) clickNote = ` | click verified (${wc.join(",") || "?"} via ${meth})`;
         else {
           const esc = Array.isArray(d.escalations) && d.escalations.length ? ` após ${d.escalations.join("→")}` : "";
@@ -1050,6 +1054,7 @@ reg("cv_ubrowser_act", {
         if (d.trustedFallback) clickNote += ` | trusted falhou (${String(d.trustedFallback).slice(0, 80)}) → sintético`;
         if (d.trustedError) clickNote += ` | trusted errou (${String(d.trustedError).slice(0, 80)})`;
         if (d.resolve) clickNote += ` | resolve=${String(d.resolve).slice(0, 20)} (nó moveu/reciclou — re-snapshot se for agir de novo)`;
+        if (d.focusRestored) clickNote += " | foco do dono restaurado pelo sentinel (trusted levantou a janela do Chrome)";
       }
     } catch {}
     // expects pós-ação (click/fill/type/select): PASS/FAIL 1 checagem cada, pós-settle.

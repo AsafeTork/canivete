@@ -216,7 +216,7 @@ async function listWindows(s) {
     const r = await exec("wmctrl", ["-lG"], { timeout: 8000, env: xenv(s) });
     if (r.code === 0) {
       return (r.so || "").trim().split("\n").filter(Boolean).map((ln) => {
-        const m = ln.match(/^(0x[0-9a-fA-F]+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/);
+        const m = ln.match(/^(0x[0-9a-fA-F]+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s*(.*)$/);
         return m ? { id: m[1], desktop: Number(m[2]), x: Number(m[3]), y: Number(m[4]), w: Number(m[5]), h: Number(m[6]), host: m[7], title: m[8].slice(0, 160) } : { raw: ln.slice(0, 160) };
       });
     }
@@ -525,16 +525,24 @@ reg("cv_desktop", {
       // cursor REAL sobre a janela principal/focada do dono só com allowActive
       // explícito — clique físico levantaria/focaria a janela dela.
       if (["click", "move", "drag", "scroll"].includes(action) && !a.allowActive) {
-        const hitId = await findWindowId(s, a.window || "");
-        const targetId = hitId || ownerMainId || (await activeWindowId(s));
-        const insideFrame = targetId ? await (async () => {
+        // Protegidas: principal do dono + ativa AGORA (+ alvo por título, se houver).
+        // Ponto (e destino do drag) dentro do frame de qualquer uma ⇒ recusa: o
+        // clique real levantaria/focaria a janela dela e moveria o cursor do dono.
+        const hitId = a.window ? await findWindowId(s, a.window) : null;
+        const protIds = new Set([ownerMainId, hitId, await activeWindowId(s)].filter(Boolean).map(String));
+        let protHit = null;
+        if (protIds.size) {
           try {
+            const pts = [[coords[0], coords[1]]];
+            if (action === "drag") pts.push([Math.round(Number(a.x2)), Math.round(Number(a.y2))]);
             const wins = await listWindows(s);
-            const w = wins.find((x) => String(parseInt(x.id, 16)) === String(targetId));
-            return w ? (coords[0] >= (w.x ?? 0) && coords[1] >= (w.y ?? 0) && coords[0] < (w.x ?? 0) + (w.w ?? 0) && coords[1] < (w.y ?? 0) + (w.h ?? 0)) : false;
-          } catch { return false; }
-        })() : false;
-        if (insideFrame) return fail(activeGuardMsg(targetId), { x: coords[0], y: coords[1], protectedWindow: ownerMainId });
+            for (const w of wins) {
+              if (!w.id || ![...protIds].some((pid) => String(parseInt(w.id, 16)) === pid)) continue;
+              if (pts.some(([px, py]) => Number.isFinite(px) && px >= (w.x ?? 0) && py >= (w.y ?? 0) && px < (w.x ?? 0) + (w.w ?? 0) && py < (w.y ?? 0) + (w.h ?? 0))) { protHit = w.id; break; }
+            }
+          } catch {}
+        }
+        if (protHit) return fail(activeGuardMsg(protHit), { x: coords[0], y: coords[1], protectedWindow: ownerMainId });
       }
       if (s.session === "x11" && s.caps.xdotool) {
         const env = xenv(s);

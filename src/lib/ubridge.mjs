@@ -4,7 +4,7 @@ import { readFileSync, existsSync, mkdirSync, writeFileSync, appendFileSync, sta
 import { randomBytes } from "node:crypto";
 import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TOOLS, CTX, CTX_BUDGET, visibleTools, toolCount } from "./ctx.mjs"; // aba Ferramentas do painel (mesmo processo do MCP)
+import { TOOLS, CTX, CTX_BUDGET, visibleTools, toolCount, exec } from "./ctx.mjs"; // aba Ferramentas do painel (mesmo processo do MCP)
 import { TOOL_GROUPS, firstSentence } from "../core/taxonomy.mjs";
 import { homedir } from "node:os";
 import { pruneJsonl } from "./ctx.mjs";
@@ -613,9 +613,47 @@ const ubConnected = () => {
 };
 const UB_OFF = "EXTENSÃO OFFLINE — p/ abrir sem roubar foco: cv_desktop {action:\"apps\"} + {action:\"open-app\"} (reusa/minimiza); dono: extensão UBrowser ATIVA no popup (janela NORMAL, mesmo perfil, sem anônimo), e peça de novo.";
 
+// Sentinel de foco: clique trusted (CDP Input) na aba SELECIONADA de janela em
+// fundo levanta a janela do Chrome e rouba o foco do dono (medido: sintético não,
+// trusted sim). Para comandos de clique, captura a janela ativa do SO antes do
+// despacho e restaura depois se o Chrome ganhou a frente sem pedido explícito
+// (focus/focused). Dono clicando no Chrome durante o clique é indistinguível do
+// efeito colateral — restaura do mesmo jeito (operação curta, janela dele volta).
+const UB_XENV = () => ({ ...process.env, DISPLAY: process.env.DISPLAY || ":0", XAUTHORITY: process.env.XAUTHORITY || join(homedir(), ".Xauthority") });
+async function ubActiveWinId() {
+  try { const r = await exec("xdotool", ["getactivewindow"], { timeout: 3000, env: UB_XENV() }); const raw = (r.so || "").trim(); if (raw) { const n = raw.startsWith("0x") ? parseInt(raw, 16) : parseInt(raw, 10); if (Number.isFinite(n)) return String(n); } } catch {}
+  try { const r = await exec("xprop", ["-root", "_NET_ACTIVE_WINDOW"], { timeout: 3000, env: UB_XENV() }); const m = String(r.so || "").match(/0x[0-9a-fA-F]+/); if (m) return String(parseInt(m[0], 16)); } catch {}
+  return null;
+}
+async function ubWinTitle(idDec) {
+  try {
+    const r = await exec("wmctrl", ["-l"], { timeout: 3000, env: UB_XENV() });
+    if (r.code !== 0) return "";
+    for (const ln of String(r.so || "").split("\n")) { const m = ln.match(/^(0x[0-9a-fA-F]+)\s+/); if (m && String(parseInt(m[1], 16)) === String(idDec)) return ln.slice(m[0].length); }
+  } catch {}
+  return "";
+}
+export async function ubFocusPrev() { return ubActiveWinId().catch(() => null); }
+export async function ubFocusRestore(prevId) {
+  if (!prevId) return false;
+  try {
+    const now = await ubActiveWinId();
+    if (!now || now === String(prevId)) return false;
+    if (!/chrome/i.test(await ubWinTitle(now))) return false; // dono focou OUTRA janela dele: não briga
+    const r = await exec("wmctrl", ["-i", "-a", "0x" + parseInt(prevId, 10).toString(16)], { timeout: 4000, env: UB_XENV() });
+    return r.code === 0;
+  } catch { return false; }
+}
+const UB_FOCUS_CMDS = new Set(["tab.click", "tab.cursor", "tab.flow"]);
+function ubFocusSensitive(cmd, args = {}) {
+  if (args.focus === true || args.focused === true) return false;
+  if (UB_FOCUS_CMDS.has(cmd)) return true;
+  return cmd === "tab.cdp" && /^Input\./.test(String(args.method || ""));
+}
+
 function ubSend(cmd, args = {}, timeoutMs = UB_TIMEOUT_MS, target = null) {
   ubEnsure();
-  return new Promise((resolve) => {
+  const dispatch = () => new Promise((resolve) => {
     if (!ubConnected()) { resolve({ __offline: true }); return; }
     const to = Math.min(Math.max(Number(timeoutMs) || UB_TIMEOUT_MS, 1000), 300000);
     const id = `u${Date.now().toString(36)}${(ubSeq++).toString(36)}`;
@@ -626,6 +664,28 @@ function ubSend(cmd, args = {}, timeoutMs = UB_TIMEOUT_MS, target = null) {
     if (ubQueue.length > 50) ubQueue.splice(0, ubQueue.length - 50);
     ubFlush();
   });
+  if (!ubFocusSensitive(cmd, args)) return dispatch();
+  return (async () => {
+    const prev = await ubFocusPrev();
+    let restored = false, stop = false;
+    // Poll DURANTE o comando: a elevação acontece no despacho trusted e o handler
+    // dura segundos (settle interno) — restaura ao detectar (~150ms), não só no retorno.
+    const poller = (async () => {
+      while (!stop) {
+        await new Promise((res) => setTimeout(res, 150));
+        if (stop) break;
+        if (await ubFocusRestore(prev)) restored = true;
+      }
+    })();
+    const r = await dispatch();
+    stop = true;
+    try { await poller; } catch {}
+    if (!restored && prev && r && r.ok) restored = await ubFocusRestore(prev);
+    if (restored && r && r.ok) {
+      try { if (r.data && typeof r.data === "object") r.data.focusRestored = true; } catch {}
+    }
+    return r;
+  })();
 }
 
 export function ubResolveProfile(profile) {
