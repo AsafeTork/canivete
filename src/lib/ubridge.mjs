@@ -452,7 +452,7 @@ function ubEnsure() {
         const nova = await ubSend("tab.new", { url: String(item.url) }, 15000);
         if (nova && nova.__offline) { res.writeHead(409, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: UB_OFF })); return; }
         if (nova && nova.__timeout) { res.writeHead(409, { "content-type": "application/json" }); res.end(JSON.stringify({ ok: false, error: "extensão não respondeu em 15s — confira o popup" })); return; }
-        if (nova && nova.id) await ubSend("tab.activate", { tabId: nova.id }, 8000);
+        if (nova && nova.id) await ubSend("tab.activate", { tabId: nova.id, focused: true }, 8000); // ação do DONO no painel: trazer à frente é o pedido
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true, id, url: item.url, aba: nova && nova.id }));
         return;

@@ -860,7 +860,7 @@ reg("cv_ubrowser_act", {
       const tb = (d.tab && typeof d.tab === "object") ? d.tab : d;
       const focused = typeof d.focused === "boolean" ? d.focused : (a.focused === true || a.focus === true);
       const where = (tb.title || tb.url) ? `${String(tb.title || "").slice(0, 60)} — ${String(tb.url || "").slice(0, 80)}` : ((tb.tabId ?? tb.id) !== undefined ? `tabId ${tb.tabId ?? tb.id}` : (a.tab ? `"${String(a.tab).slice(0, 40)}"` : "aba alvo"));
-      const actNext = [{ tool: "cv_ubrowser_snapshot", reason: "Janela em foco — mapeie controles atualizados" }];
+      const actNext = [{ tool: "cv_ubrowser_snapshot", reason: focused ? "Janela em foco — mapeie controles atualizados" : "Alvo resolvido em segundo plano, foco do dono preservado — opere com tabId/tab sem focused" }];
       return devOut({ summary: `[activate] ok — ${focused ? "aba à frente + janela em foco" : "alvo resolvido SEM trocar a aba ativa"}: ${where}`, data: { action: "activate", risk, focused, tabId: tb.tabId ?? tb.id ?? d.id, ...(tb.title ? { title: String(tb.title).slice(0, 100) } : {}), ...(tb.url ? { url: String(tb.url).slice(0, 200) } : {}), ...(d.window ? { window: d.window } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 }, next: actNext });
     }
     if (a.action === "panel") {

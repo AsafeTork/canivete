@@ -554,7 +554,27 @@ async function handle(cmd, a = {}) {
     const cx = Number(data.x), cy = Number(data.y);
     if (!Number.isFinite(cx) || !Number.isFinite(cy)) return await complete(data);
     const method0 = data.method || "synthetic";
-    const focusHack = !!(data && data.hiddenViewport);
+    // Emulação de foco em aba oculta faz o Chrome SELECIONAR essa aba na janela
+    // (e o emulation(false) NÃO volta atrás) — dono na mesma janela vê a aba dele
+    // trocada no meio do trabalho. Guarda: outra aba ativa numa janela focada
+    // pelo dono ⇒ não emula (trusted pode não entregar, mas não perturba).
+    // Janela em fundo ⇒ emula e restaura a aba anterior no finally.
+    let focusHack = !!(data && data.hiddenViewport);
+    let prevActiveTabId = null;
+    if (focusHack) {
+      try {
+        const curTab = await getTabOrThrow(id);
+        const [actTab] = await chrome.tabs.query({ windowId: curTab.windowId, active: true });
+        if (actTab && actTab.id !== id) {
+          prevActiveTabId = actTab.id;
+          const win = await chrome.windows.get(curTab.windowId).catch(() => null);
+          if (win && win.focused) {
+            focusHack = false;
+            data.focusEmulationSkipped = "dono está nesta janela — trusted sem emulação p/ não trocar a aba dele";
+          }
+        }
+      } catch {}
+    }
     if (focusHack) await ubFocusEmulation(id, true);
     try {
     try { await ask(id, "verify_arm", { selector: a.selector }).catch(() => {}); } catch {}
@@ -594,7 +614,21 @@ async function handle(cmd, a = {}) {
       ...(terr ? { trustedError: terr } : {}), ...(ex3 ? { expect: ex3 } : {}), ...st2,
     };
     } finally {
-      if (focusHack) await ubFocusEmulation(id, false);
+      if (focusHack) {
+        await ubFocusEmulation(id, false);
+        // emulação selecionou esta aba na janela: devolve a seleção à aba ativa
+        // anterior (só se ela ainda está selecionada — dono pode ter mexido).
+        // Seleção intra-janela apenas, sem windows.update: foco do SO intocado.
+        if (prevActiveTabId && prevActiveTabId !== id) {
+          try {
+            const curTab2 = await getTabOrThrow(id).catch(() => null);
+            if (curTab2) {
+              const [nowTab] = await chrome.tabs.query({ windowId: curTab2.windowId, active: true });
+              if (nowTab && nowTab.id === id) await chrome.tabs.update(prevActiveTabId, { active: true }).catch(() => {});
+            }
+          } catch {}
+        }
+      }
     }
   }
   if (["tab.read", "tab.snapshot", "tab.fill", "tab.press", "tab.scroll", "tab.tooltip", "tab.catchup"].includes(cmd)) {
