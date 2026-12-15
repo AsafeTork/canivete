@@ -591,7 +591,15 @@ reg("cv_desktop", {
             if (ln) parts.push(`xdotool type${tgt} --clearmodifiers --delay 2 -- ${q(ln.slice(0, 4000))}`);
           });
           if (!parts.length) parts.push("true");
+          // Sentinel: xdotool --window pode levantar a janela alvo (minimizada
+          // então desminimiza/foca — medido no Mousepad); sem focus opt-in,
+          // devolve o foco à janela ativa anterior ao fim do type.
+          const prevWinId = (a.window && !a.focus) ? await activeWindowId(s) : null;
           r = await exec("bash", ["-lc", parts.join(" && ")], { timeout: 30000, env });
+          if (r.code === 0 && prevWinId) {
+            const nowId = await activeWindowId(s);
+            if (nowId && nowId !== prevWinId) await exec("wmctrl", ["-i", "-a", "0x" + parseInt(prevWinId, 10).toString(16)], { timeout: 4000, env }).catch(() => {});
+          }
           if (r.code === 0 && a.window && a.focus) {
             const aw = await activeWindow(s);
             if (aw && !aw.toLowerCase().includes(String(a.window).toLowerCase()))
@@ -611,7 +619,12 @@ reg("cv_desktop", {
             if (a.focus) chain.push("windowactivate", "--sync", kwid);
           }
           chain.push("key", ...(kwid && !a.focus ? ["--window", kwid] : []), "--clearmodifiers", String(a.key));
+          const prevKeyWinId = (a.window && !a.focus) ? await activeWindowId(s) : null;
           r = await exec("xdotool", chain, { timeout: 8000, env });
+          if (r.code === 0 && prevKeyWinId) {
+            const nowKeyId = await activeWindowId(s);
+            if (nowKeyId && nowKeyId !== prevKeyWinId) await exec("wmctrl", ["-i", "-a", "0x" + parseInt(prevKeyWinId, 10).toString(16)], { timeout: 4000, env }).catch(() => {});
+          }
         } else return fail(`action "${action}" não suportada`);
         if (r.code !== 0) return fail(`${action} falhou: ${(r.se || r.error || "").trim().slice(0, 200)}`);
         const active = await activeWindow(s);
