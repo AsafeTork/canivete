@@ -3,7 +3,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { sleep } from "../core/retry.mjs";
+import { sleep, navRetryOnce, navTransientErr } from "../core/retry.mjs";
 import { reg, devOut, trimOut } from "./ctx.mjs";
 import { ubEnsure, ubSend, ubConnected, UB_OFF, ubRisk, UB_PORT, ubStats, ubAlertsPending, ubAlertsRead, ubAlertsList, ubAlertsHint, ubResolveProfile, ubListExtensions, UB_TIMEOUT_MS, ubFocusPrev, ubFocusRestore } from "./ubridge.mjs";
 import { ownerCdpSend, cdpFocusDenied } from "./cdp.mjs";
@@ -263,7 +263,7 @@ reg("cv_ubrowser_overview", {
     const t0 = Date.now(), tgt = await ubTarget(profile, tabId, tab);
     if (!tgt.ok) return devOut({ status: "error", summary: tgt.summary, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
     const tBridge = Date.now();
-    const r = await ubSend("tab.overview", { tabId, tab, max: max ?? (goal ? 15 : 35), offset, order, ...(goal ? { goal: String(goal).slice(0, 120) } : {}) }, UB_TIMEOUT_MS, tgt.id);
+    const r = await ubSendRead("tab.overview", { tabId, tab, max: max ?? (goal ? 15 : 35), offset, order, ...(goal ? { goal: String(goal).slice(0, 120) } : {}) }, UB_TIMEOUT_MS, tgt.id);
     const bridgeMs = Date.now() - tBridge;
     if (r.__offline || r.__timeout) return devOut({ status: "error", summary: r.__offline ? UB_OFF_FULL : `${ubTimeoutMsg()} | ${UB_FB}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
     if (!r.ok) return devOut({ status: "error", summary: `extensão: ${r.error} | ${UB_FB}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
@@ -286,7 +286,7 @@ reg("cv_ubrowser_read", {
     // (devolvia 4KB de texto em vez de estrutura). Content lê a.outline e responde só headings.
     const effMode = outline ? "raw" : (mode || "distill");
     const tBridge = Date.now();
-    const r = await ubSend("tab.read", { tabId, tab, mode: effMode, maxChars, maxLinks, ...(outline ? { outline: true } : {}), ...(settle !== undefined ? { settle } : {}), ...(selector ? { selector } : {}) }, UB_TIMEOUT_MS, tgt.id);
+    const r = await ubSendRead("tab.read", { tabId, tab, mode: effMode, maxChars, maxLinks, ...(outline ? { outline: true } : {}), ...(settle !== undefined ? { settle } : {}), ...(selector ? { selector } : {}) }, UB_TIMEOUT_MS, tgt.id);
     const bridgeMs = Date.now() - tBridge;
     if (r.__offline || r.__timeout) return devOut({ status: "error", summary: r.__offline ? UB_OFF_FULL : `${ubTimeoutMsg()} | ${UB_FB}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
     if (!r.ok) return devOut({ status: "error", summary: `extensão: ${r.error}${ubErrHint(r.error) || ""} | ${UB_FB}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
@@ -570,6 +570,12 @@ async function ubTabsFetch(args, tgt, timeoutMs) {
   if (!args.filter && all.every((r) => r?.ok)) for (const route of UB_TAB_ROUTES.values()) route.verifiedAt = Date.now();
   return { multi: true, all, exts };
 }
+// Leitura passiva idempotente: transitório de navegação (inspecionar logo
+// após clique que navegou) ganha 1 repetição após settle — sem isso a 1ª
+// inspeção pós-clique morria com canal/contexto fechado (report rmxnzszjw).
+async function ubSendRead(cmd, args, to, tgt) {
+  return navRetryOnce(() => ubSend(cmd, args, to, tgt));
+}
 // UB_OWNER_POWER_END
 const UB_SHOT_LAST = new Map(); // hash do último shot por aba (frescor v14)
 
@@ -595,18 +601,18 @@ reg("cv_ubrowser_snapshot", {
     if ((ubShimRecent.get(shimKey) || 0) > Date.now() - 10000) {
       shimmed = await ubRafShimOn(tgt, { tabId, tab });
       if (shimmed) {
-        try { r = await ubSend("tab.snapshot", snapArgs, UB_TIMEOUT_MS, tgt.id); }
+        try { r = await ubSendRead("tab.snapshot", snapArgs, UB_TIMEOUT_MS, tgt.id); }
         finally { await ubRafShimOff(tgt, { tabId, tab }); }
       }
     }
-    if (!r) r = await ubSend("tab.snapshot", snapArgs, UB_TIMEOUT_MS, tgt.id);
+    if (!r) r = await ubSendRead("tab.snapshot", snapArgs, UB_TIMEOUT_MS, tgt.id);
     // lista virtual em aba de fundo: rAF pausado → 1ª passada só vê a dobra. Instala o shim
     // (fila de rAF + flush no scroll sintético) e repete UMA vez; restaura sempre.
     const needsShim = !!(r && r.ok && r.data && (r.data.needsShim || (r.data.overlay && r.data.overlay.needsShim)));
     if (!shimmed && needsShim) {
       shimmed = await ubRafShimOn(tgt, { tabId, tab });
       if (shimmed) {
-        try { r = await ubSend("tab.snapshot", snapArgs, UB_TIMEOUT_MS, tgt.id); }
+        try { r = await ubSendRead("tab.snapshot", snapArgs, UB_TIMEOUT_MS, tgt.id); }
         finally { await ubRafShimOff(tgt, { tabId, tab }); }
       }
     }
@@ -778,7 +784,10 @@ reg("cv_ubrowser_act", {
           ? { ...res, data: `(base64 ${res.data.length}B omitido — evidência visual vai por cv_ubrowser_shot)` } : res;
         return devOut({ summary: `[cdp·9222] ${a.method} ok (${oc.ms}ms)${preview !== undefined ? ` · valor: ${preview}` : ""}`, data: { action: "cdp", via: "9222", method: a.method, value: val, result: resSlim }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_ubrowser_act", reason: "Conexão CDP do dono é persistente — próximos cdp respondem sem dialog" }] });
       } catch (e) {
-        if (!e || !e.__ownerDown) // erro do COMANDO (sintaxe/domínio CDP) — caminho ok, não cai p/ extensão
+        // Runtime.evaluate morto por navegação (contexto/transporte) NÃO é erro
+        // de comando: cai p/ extensão abaixo, que repete 1× após settle.
+        const navDead = /^Runtime\.evaluate$/i.test(String(a.method || "")) && navTransientErr({ error: (e && e.message) || e });
+        if ((!e || !e.__ownerDown) && !navDead) // erro do COMANDO (sintaxe/domínio CDP) — caminho ok, não cai p/ extensão
           return devOut({ status: "warn", summary: `[cdp·9222] ${a.method}: ${String((e && e.message) || e).slice(0, 180)}`, data: { action: "cdp", via: "9222", method: a.method, error: String((e && e.message) || e).slice(0, 200) }, telemetry: { execution_time_ms: Date.now() - t0 } });
         // indisponível/matching → segue p/ extensão (banner, mas funciona e resolve por tabId)
       }
@@ -847,6 +856,15 @@ reg("cv_ubrowser_act", {
       await new Promise((res) => setTimeout(res, 800));
       const r2 = await ubSend(map[a.action], { ...a }, UB_TIMEOUT_MS, tgt.id);
       r = ubEvalPickRetry(r, r2);
+    }
+    // CDP evaluate logo após navegação: transporte/contexto morreu no clique
+    // anterior ("Transport closed", report rmxnzszjw) — 1 retry após settle;
+    // evaluate rejeitado não executou (contexto destruído), repetir é seguro.
+    // Só Runtime.evaluate; Input.*/navigate/etc. NUNCA repetem aqui.
+    if (a.action === "cdp" && r && r.ok && /^Runtime\.evaluate$/i.test(String(a.method || "")) && navTransientErr(r)) {
+      await sleep(800);
+      const r3 = await ubSend(map[a.action], { ...a }, UB_TIMEOUT_MS, tgt.id);
+      r = ubEvalPickRetry(r, r3);
     }
     if (r.__offline || r.__timeout) return devOut({ status: "error", summary: r.__offline ? UB_OFF_FULL : `${ubTimeoutMsg(ubTo)} | ${UB_FB}`, data: { action: a.action }, telemetry: { execution_time_ms: Date.now() - t0 } });
     if (!r.ok) {
@@ -1120,7 +1138,7 @@ reg("cv_ubrowser_shot", {
     const dsf = Number(scale) === 0.5 ? 0.5 : 1;
     const tgt = await ubTarget(profile, tabId, tab);
     if (!tgt.ok) return devOut({ status: "error", summary: tgt.summary, data: { profile: String(profile) }, telemetry: { execution_time_ms: Date.now() - t0 } });
-    const r = await ubSend("tab.shot", { tabId, tab, scale: dsf }, UB_TIMEOUT_MS, tgt.id);
+    const r = await ubSendRead("tab.shot", { tabId, tab, scale: dsf }, UB_TIMEOUT_MS, tgt.id);
     if (r.__offline || r.__timeout) return devOut({ status: "error", summary: r.__offline ? UB_OFF_FULL : `${ubTimeoutMsg()} | ${UB_FB}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
     if (!r.ok) return devOut({ status: "error", summary: `extensão: ${r.error} | ${UB_FB}`, data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
     if (r.data?.background) return devOut({ status: "error", summary: "Chrome só imprime aba VISÍVEL — traga p/ frente ou use cv_browser_screenshot headless", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });

@@ -6,6 +6,7 @@ import { isMonNoise } from "../src/core/mon-noise.mjs";
 import { normalizeProfile, charterText, DEFAULT_PROFILE } from "../src/core/agent-profile.mjs";
 import { normalizeSecret, secretPublic, upsertSecret, findSecret, removeSecret } from "../src/core/vault.mjs";
 import { normalizeService, mergeServices } from "../src/core/services.mjs";
+import { navTransientErr, navRetryOnce, connRefusedErr, refusedRetry } from "../src/core/retry.mjs";
 
 let fail = 0;
 const t = (label, cond, extra = "") => {
@@ -121,6 +122,37 @@ const t = (label, cond, extra = "") => {
   const merged = mergeServices([{ name: "x", type: "cli" }], [{ ...service, notes: "runtime" }]);
   t("serviço normaliza refs e merge runtime>seed",
     !error && service.name === "my.api" && service.envRefs.length === 3 && merged.length === 2 && merged.find((s) => s.name === "my.api").notes === "runtime");
+}
+
+// 10) retry-once pós-navegação (report rmxnzszjw, caso Farol "Transport closed"):
+{
+  t("navTransient: 'Transport closed' é transitório", navTransientErr({ error: "Transport closed" }));
+  t("navTransient: canal fechado na navegação (nested cdp) é transitório", navTransientErr({ ok: false, data: { value: { error: "message channel is closed" } } }));
+  t("navTransient: contexto destruído é transitório", navTransientErr({ error: "Execution context was destroyed" }));
+  t("navTransient: __timeout/__offline NÃO são transitórios", !navTransientErr({ __timeout: true }) && !navTransientErr({ __offline: true }));
+  t("navTransient: erro definitivo NÃO é transitório", !navTransientErr({ error: "seletor não encontrado" }) && !navTransientErr({ ok: true, data: {} }));
+  let calls = 0;
+  const flaky = async () => (++calls === 1 ? { ok: false, error: "Transport closed" } : { ok: true, data: 1 });
+  const r1 = await navRetryOnce(flaky, 1);
+  t("navRetryOnce repete 1× transitório e adota a 2ª resposta", r1.ok === true && calls === 2);
+  calls = 0;
+  const hard = async () => { calls++; return { ok: false, error: "seletor não encontrado" }; };
+  const r2 = await navRetryOnce(hard, 1);
+  t("navRetryOnce NÃO repete erro definitivo", r2.ok === false && calls === 1);
+}
+// 11) proxy stdio x restart do daemon (report rmxo146vl, caso FAROL-CODEX-RECONNECT):
+{
+  const refused = () => Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } });
+  t("connRefusedErr: só ECONNREFUSED (cause ou direto)", connRefusedErr(refused()) && connRefusedErr({ code: "ECONNREFUSED" }) && !connRefusedErr(new Error("x")));
+  let calls = 0;
+  const flaky = async () => { calls++; if (calls < 3) throw refused(); return { ok: true }; };
+  const rr = await refusedRetry(flaky, 5, [1, 1]);
+  t("refusedRetry: recusa repete até o daemon voltar", rr.ok === true && calls === 3);
+  calls = 0;
+  const reset = async () => { calls++; throw Object.assign(new Error("socket reset"), { cause: { code: "ECONNRESET" } }); };
+  let threw = false;
+  try { await refusedRetry(reset, 5, [1]); } catch { threw = true; }
+  t("refusedRetry: ECONNRESET NÃO repete (efeito ambíguo)", threw && calls === 1);
 }
 
 if (fail) {

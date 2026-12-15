@@ -9,6 +9,7 @@ import { TOOLS, reg, out, sendToHost, CTX, CTX_BUDGET, visibleTools, toolCount, 
 import { TOOL_GROUPS, groupOf as groupOfCore, firstSentence as firstSentenceCore } from "./core/taxonomy.mjs";
 import { installConsol } from "./core/tool-consolidation.mjs";
 import { buildToolsList, dispatchStdio, MCP_AGENT_SESSION_ID } from "./core/rpc.mjs";
+import { refusedRetry } from "./core/retry.mjs";
 import { startAutoUpdate } from "./lib/autoupdate.mjs";
 import { sweepTask, safeTaskIds, readJson, TASKS_DIR } from "./lib/tasks.mjs";
 import { ubEnsure } from "./lib/ubridge.mjs";
@@ -174,22 +175,28 @@ if (httpIdx < 0) {
   } catch {}
 }
 async function proxyMcp(msg) {
-  const { getToken } = await import("./remote.mjs");
   const isArray = Array.isArray(msg);
   const ids = (isArray ? msg : [msg]).map((m) => (m && typeof m === "object" && "id" in m ? m.id : undefined));
   const temId = ids.some((i) => i !== undefined);
+  // sendToHost nunca pode derrubar o processo: write que lança virava rejeição
+  // não tratada no handler do readline → morte do stdio (cliente: "Transport
+  // closed" permanente). Report rmxo146vl.
+  const out = (obj) => { try { sendToHost(obj); } catch {} };
   try {
-    const r = await fetch(`http://127.0.0.1:${MCP_HTTP_PORT}/mcp`, { method: "POST", headers: { "content-type": "application/json", "x-token": getToken(), "x-canivete-agent-session": MCP_AGENT_SESSION_ID }, body: JSON.stringify(msg) });
+    const { getToken } = await import("./remote.mjs");
+    // ECONNREFUSED = daemon reiniciando, pedido nunca chegou → repetir por
+    // ~12s atravessa o restart sem o cliente perder a sessão (report rmxo146vl).
+    const r = await refusedRetry(() => fetch(`http://127.0.0.1:${MCP_HTTP_PORT}/mcp`, { method: "POST", headers: { "content-type": "application/json", "x-token": getToken(), "x-canivete-agent-session": MCP_AGENT_SESSION_ID }, body: JSON.stringify(msg) }));
     const j = await r.json().catch(() => null);
     if (!temId) return; // notification: daemon não devolve resposta
     const vazio = !j || (Array.isArray(j) ? j.length === 0 : Object.keys(j).length === 0);
-    if (!r.ok || vazio) return sendToHost({ jsonrpc: "2.0", id: ids.find((i) => i !== undefined), error: { code: -32603, message: `daemon MCP (:${MCP_HTTP_PORT}) HTTP ${r.status}${vazio ? " sem corpo" : ""} — confira o token (~/.config/canivete/token.txt) e a saúde do serviço canivete` } });
+    if (!r.ok || vazio) return out({ jsonrpc: "2.0", id: ids.find((i) => i !== undefined), error: { code: -32603, message: `daemon MCP (:${MCP_HTTP_PORT}) HTTP ${r.status}${vazio ? " sem corpo" : ""} — confira o token (~/.config/canivete/token.txt) e a saúde do serviço canivete` } });
     // resposta em lote (ex.: request único + notificação list_changed anexada):
     // repassa TODOS os itens — truncar ao primeiro perdia o aviso de catálogo novo.
-    if (Array.isArray(j)) { for (const item of j) sendToHost(item); return; }
-    sendToHost(j);
+    if (Array.isArray(j)) { for (const item of j) out(item); return; }
+    out(j);
   } catch (e) {
-    if (temId) sendToHost({ jsonrpc: "2.0", id: ids.find((i) => i !== undefined), error: { code: -32603, message: `daemon MCP (:${MCP_HTTP_PORT}) inacessível (${String(e?.cause?.code || e?.message || e).slice(0, 80)}) — serviço canivete caiu? 'systemctl --user restart canivete' (ou pare o daemon p/ este stdio assumir as portas)` } });
+    if (temId) out({ jsonrpc: "2.0", id: ids.find((i) => i !== undefined), error: { code: -32603, message: `daemon MCP (:${MCP_HTTP_PORT}) inacessível (${String(e?.cause?.code || e?.message || e).slice(0, 80)}) — serviço canivete caiu? 'systemctl --user restart canivete' (ou pare o daemon p/ este stdio assumir as portas)` } });
   }
 }
 
@@ -294,7 +301,7 @@ rl.on("line", async (raw) => {
   } catch {
     return;
   }
-  if (proxyMode) return proxyMcp(msg);
+  if (proxyMode) return proxyMcp(msg).catch(() => {}); // nunca rejeição não tratada: processo vivo = transporte vivo
   // Dispatch compartilhado (ver core/rpc.mjs) — mesma semântica do modo remoto.
   const resp = await dispatchStdio(msg, TOOLS, sendToHost, MCP_AGENT_SESSION_ID, agentCharter());
   if (resp) sendToHost(resp);

@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { UA } from "./ctx.mjs";
-import { sleep } from "../core/retry.mjs";
+import { sleep, navTransientErr } from "../core/retry.mjs";
 
 const CHROME_BIN = process.env.CANIVETE_CHROME_BIN || process.env.CHROME_BIN || ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"].find((p) => existsSync(p)) || "google-chrome";
 if (/headless-shell/i.test(CHROME_BIN)) console.warn("[canivete:cdp] headless-shell detectado — imagens/screenshot degradados; use chromium/chrome full via CANIVETE_CHROME_BIN");
@@ -178,19 +178,25 @@ async function cdpNewPage(url = "about:blank") {
 
 function cdpSend(ws, id, method, params = {}, timeout = CDP_TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { try { ws.removeEventListener("message", onMsg); } catch {} reject(new Error(`CDP timeout: ${method} (${timeout}ms)`)); }, timeout);
+    let done = false;
+    const cleanup = () => { clearTimeout(timer); try { ws.removeEventListener("message", onMsg); ws.removeEventListener("close", onClose); } catch {} };
+    const settle = (fn, v) => { if (done) return; done = true; cleanup(); fn(v); };
+    const timer = setTimeout(() => settle(reject, new Error(`CDP timeout: ${method} (${timeout}ms)`)), timeout);
     const onMsg = (e) => {
       let m;
       try { m = JSON.parse(e.data); } catch { return; }
-      if (m?.id === id) { clearTimeout(timer); try { ws.removeEventListener("message", onMsg); } catch {} m.error ? reject(new Error(`CDP ${method}: ${m.error.message || JSON.stringify(m.error)}`)) : resolve(m.result || {}); }
+      if (m?.id === id) { m.error ? settle(reject, new Error(`CDP ${method}: ${m.error.message || JSON.stringify(m.error)}`)) : settle(resolve, m.result || {}); }
     };
+    // WS morre no meio (alvo trocou na navegação) → rejeita já como transporte
+    // fechado; sem isto o pendente só acordava no timeout cheio (25s) como
+    // "CDP timeout" genérico, invisível p/ o reconnect de stale.
+    const onClose = () => settle(reject, new Error(`Transport closed (CDP ${method})`));
     ws.addEventListener("message", onMsg);
+    ws.addEventListener("close", onClose);
     try {
       ws.send(JSON.stringify({ id, method, params }));
     } catch (e) {
-      clearTimeout(timer);
-      try { ws.removeEventListener("message", onMsg); } catch {}
-      reject(e);
+      settle(reject, e);
     }
   });
 }
@@ -232,7 +238,7 @@ async function openWs(wsUrl, tabHint = "?") {
 }
 
 function isStaleTargetErr(e) {
-  return /No target|Session closed|Target closed|No session/i.test(String(e?.message || ""));
+  return navTransientErr({ error: e?.message || "" });
 }
 
 async function runOnWs(wsUrl, target, fn, { urlHint } = {}) {
