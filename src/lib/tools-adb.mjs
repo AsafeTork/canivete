@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { join, dirname } from "node:path";
 import { tmpdir, homedir } from "node:os";
 import { reg, devOut, exec } from "./ctx.mjs";
+import { acdpTargets, acdpEvaluate, acdpSend, acdpScreencast, acdpSaveScreencast } from "./android-cdp.mjs";
 
 const ADB_BIN = () => process.env.CANIVETE_ADB_BIN || "adb";
 const ADB_TMO = () => Math.min(Math.max(Number(process.env.CANIVETE_ADB_TMO) || 15000, 3000), 60000);
@@ -330,8 +331,8 @@ reg("cv_adb_extract", {
 
 // ---- cv_adb_act: controle (tap por texto!, text, key, swipe, open, pull/push, install...) ----
 reg("cv_adb_act", {
-  description: "AGE no Android: tap (x/y ou text=rótulo), text, key, swipe/longpress/drag, open/intent (deeplink), shell arbitrário no device, logcat, ls/cat, getprop/settings, wm size/density, appops, content query, permissions/grant, enable/disable, install/uninstall/clear, pull/push, forward, clipset, wake. Depois: cv_adb_extract p/ ver o efeito. O toque do adb É o input de usuário real.",
-  inputSchema: { type: "object", properties: { serial: { type: "string" }, action: { type: "string", enum: ["tap", "text", "key", "swipe", "longpress", "drag", "keycombo", "open", "intent", "shell", "logcat", "ls", "cat", "getprop", "settings", "wm", "appops", "content", "permissions", "grant", "enable", "disable", "install", "uninstall", "clear", "pull", "push", "forward", "forward-remove", "clipset", "wake"], description: "tap/text/key/swipe/longpress/drag/keycombo · open {pkg} · intent {command:\"am start -a ... -d url\"} · shell {command} · logcat {lines,filter} · ls/cat {remote} · getprop {name} · settings {mode:get|put|list,name,value} · permissions/grant/enable/disable {pkg[,permission]} · install {local} · pull/push {local,remote} · forward {local,remote} · clipset {text} · wake" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, ms: { type: "number", description: "duração do swipe/longpress (padrão 300/800)" }, text: { type: "string", description: "tap: rótulo · text/clipset: conteúdo" }, key: { type: "string" }, key2: { type: "string", description: "2ª tecla do keycombo" }, pkg: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, command: { type: "string", description: "shell no device ou comando am validado" }, name: { type: "string", description: "getprop/settings name" }, value: { type: "string", description: "valor do settings put" }, mode: { type: "string", description: "settings: get|put|list" }, permission: { type: "string", description: "permissão p/ grant (ex: android.permission.CAMERA)" }, lines: { type: "number", description: "linhas do logcat (default 300, máx 2000)" }, filter: { type: "string", description: "filtro substring do logcat (separar por |)" } }, required: ["action"] },
+  description: "AGE no Android: tap (x/y ou text=rótulo), text, key, swipe/longpress/drag, open/intent (deeplink), shell arbitrário no device, logcat, ls/cat, getprop/settings, wm size/density, appops, content query, permissions/grant, enable/disable, install/uninstall/clear, pull/push, forward, clipset, wake · cdp {method,params,tab} e evaluate {js,tab} no Chrome do celular via CDP. Depois: cv_adb_extract p/ ver o efeito. O toque do adb É o input de usuário real.",
+  inputSchema: { type: "object", properties: { serial: { type: "string" }, action: { type: "string", enum: ["tap", "text", "key", "swipe", "longpress", "drag", "keycombo", "open", "intent", "shell", "logcat", "ls", "cat", "getprop", "settings", "wm", "appops", "content", "permissions", "grant", "enable", "disable", "install", "uninstall", "clear", "pull", "push", "forward", "forward-remove", "clipset", "wake", "cdp", "evaluate"], description: "tap/text/key/swipe/longpress/drag/keycombo · open {pkg} · intent {command:\"am start -a ... -d url\"} · shell {command} · logcat {lines,filter} · ls/cat {remote} · getprop {name} · settings {mode:get|put|list,name,value} · permissions/grant/enable/disable {pkg[,permission]} · install {local} · pull/push {local,remote} · forward {local,remote} · clipset {text} · wake" }, x: { type: "number" }, y: { type: "number" }, x2: { type: "number" }, y2: { type: "number" }, ms: { type: "number", description: "duração do swipe/longpress (padrão 300/800)" }, text: { type: "string", description: "tap: rótulo · text/clipset: conteúdo" }, key: { type: "string" }, key2: { type: "string", description: "2ª tecla do keycombo" }, pkg: { type: "string" }, local: { type: "string" }, remote: { type: "string" }, command: { type: "string", description: "shell no device ou comando am validado" }, name: { type: "string", description: "getprop/settings name" }, value: { type: "string", description: "valor do settings put" }, mode: { type: "string", description: "settings: get|put|list" }, permission: { type: "string", description: "permissão p/ grant (ex: android.permission.CAMERA)" }, lines: { type: "number", description: "linhas do logcat (default 300, máx 2000)" }, filter: { type: "string", description: "filtro substring do logcat (separar por |)" }, tab: { type: "string", description: "cdp/evaluate: trecho de título/URL da aba do Chrome Android" }, method: { type: "string", description: "cdp: método CDP (ex: Runtime.evaluate, Page.captureScreenshot)" }, params: { type: "object", description: "cdp: parâmetros do método" }, js: { type: "string", description: "evaluate: expressão JS na aba (retorna o valor)" } }, required: ["action"] },
   run: async (a) => {
     const t0 = Date.now();
     const g = await ensureDevice(a.serial);
@@ -340,7 +341,29 @@ reg("cv_adb_act", {
     const sh = (c, tmo) => adbRun([...S, "shell", c], tmo);
     let summary = "", data = { action: a.action };
     try {
-      if (a.action === "tap") {
+      if (a.action === "evaluate") {
+        if (!a.js) return devOut({ status: "error", summary: "evaluate precisa {js:\"expressão\"} — roda no Chrome do celular via CDP (Runtime.evaluate)", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        try {
+          const ev = await acdpEvaluate(g.dev.serial, a.tab, a.js);
+          const preview = ev.value === undefined ? "(undefined)" : JSON.stringify(ev.value)?.slice(0, 200);
+          summary = `[cdp·android] evaluate ok · valor: ${preview}`;
+          data = { action: "evaluate", value: ev.value, type: ev.type, target: ev.target };
+        } catch (e) {
+          return devOut({ status: "error", summary: `evaluate falhou: ${e.message} — liste as abas com cv_android_inspect {action:"tabs"} (abra o Chrome no celular se estiver vazio)`, data: { action: "evaluate" }, telemetry: { execution_time_ms: Date.now() - t0 } });
+        }
+      } else if (a.action === "cdp") {
+        if (!a.method) return devOut({ status: "error", summary: "cdp precisa {method:\"Runtime.evaluate\", params:{...}} — ex: {action:\"cdp\", method:\"Runtime.evaluate\", params:{expression:\"document.title\",returnByValue:true}, tab:\"trecho\"}", data: {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+        try {
+          const oc = await acdpSend(g.dev.serial, a.tab, String(a.method), a.params || {});
+          const res = oc.result ?? null;
+          const isEval = /Runtime\.evaluate/i.test(String(a.method));
+          const val = isEval && res && typeof res === "object" && res.result ? res.result.value : undefined;
+          summary = `[cdp·android] ${a.method} ok${val !== undefined ? ` · valor: ${JSON.stringify(val)?.slice(0, 200)}` : ""}`;
+          data = { action: "cdp", method: String(a.method), value: val, target: oc.target, result: res && typeof res === "object" && typeof res.data === "string" && res.data.length > 300 ? { ...res, data: `(base64 ${res.data.length}B omitido — screenshot via cv_android_inspect {action:"screen"})` } : res };
+        } catch (e) {
+          return devOut({ status: "error", summary: `cdp falhou: ${e.message} — liste as abas com cv_android_inspect {action:"tabs"} (abra o Chrome no celular se estiver vazio)`, data: { action: "cdp", method: String(a.method) }, telemetry: { execution_time_ms: Date.now() - t0 } });
+        }
+      } else if (a.action === "tap") {
         if (a.x == null && a.text) { // acha por texto/desc na tela ATUAL e toca o centro
           const d = await sh("uiautomator dump /sdcard/.cv-ui.xml >/dev/null 2>&1; cat /sdcard/.cv-ui.xml 2>/dev/null; rm /sdcard/.cv-ui.xml 2>/dev/null", 15000);
           const els = parseUiXml(d.so, 300);
@@ -557,5 +580,52 @@ reg("cv_adb_screen", {
     }
     const bytes = (await import("node:fs")).statSync(finalFile).size;
     return devOut({ summary: `screenshot ${bytes}B → ${finalFile}${finalFile !== f ? ` (escala ${sc})` : ""} — leia o arquivo p/ ver a tela`, data: { file: finalFile, bytes, serial: g.dev.serial, ...(finalFile !== f ? { original: f } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_adb_extract", reason: "Estrutura dos elementos da tela" }] });
+  },
+});
+
+// ---- cv_adb_tabs: abas do Chrome Android via CDP (equivalente móvel do tabs.list) ----
+reg("cv_adb_tabs", {
+  description: "Lista abas do Chrome ANDROID via CDP (forward adb p/ chrome_devtools_remote): id/título/URL de cada página — mire cdp/evaluate/screencast por tabId ou trecho. Não toca em nada no aparelho além do forward local.",
+  inputSchema: { type: "object", properties: { serial: { type: "string" }, filter: { type: "string", description: "trecho em título/URL" }, max: { type: "number", default: 30, description: "abas nesta página (default 30)" } }, required: [] },
+  run: async ({ serial, filter, max = 30 }) => {
+    const t0 = Date.now();
+    const g = await ensureDevice(serial);
+    if (!g.ok) return devOut({ status: "error", summary: g.summary, data: g.data || {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+    let targets;
+    try { targets = await acdpTargets(g.dev.serial); }
+    catch (e) { return devOut({ status: "error", summary: `${e.message} — abra o Chrome no celular e tente de novo`, data: { serial: g.dev.serial }, telemetry: { execution_time_ms: Date.now() - t0 } }); }
+    const pages = targets.filter((t) => t.type === "page");
+    const needle = String(filter || "").trim().toLowerCase();
+    const kept = needle ? pages.filter((t) => String(t.url || "").toLowerCase().includes(needle) || String(t.title || "").toLowerCase().includes(needle)) : pages;
+    const cap = Math.min(Math.max(Number(max) || 30, 1), 120);
+    const tabs = kept.slice(0, cap).map((t) => ({ id: t.id, title: String(t.title || "").slice(0, 120), url: String(t.url || "").slice(0, 200) }));
+    return devOut({ summary: `${kept.length} aba(s) do Chrome Android via CDP${kept.length > tabs.length ? ` (mostrando ${tabs.length})` : ""}`, data: { serial: g.dev.serial, tabs, total: kept.length }, telemetry: { execution_time_ms: Date.now() - t0 } });
+  },
+});
+
+// ---- cv_adb_screencast: sequência de quadros de uma aba do Chrome Android (CDP) ----
+reg("cv_adb_screencast", {
+  description: "Captura SEQUENCIAL de quadros de uma aba do Chrome ANDROID via CDP (Page.screencastFrame): grava durationMs, salva quadros amostrados em disco + folha de contato (imagem inline) + meta.json. Aba em fundo não renderiza (0 quadros vêm com visibility no erro) — capture a aba aberta no Chrome do celular. Equivalente móvel de cv_owner_inspect {action:\"screencast\"}.",
+  inputSchema: { type: "object", properties: { serial: { type: "string" }, tab: { type: "string", description: "trecho de título/URL da aba" }, durationMs: { type: "number", default: 2500, description: "duração da captura (250-15000ms)" }, maxFrames: { type: "number", default: 240, description: "máximo de quadros coletados na origem" }, everyNthFrame: { type: "number", default: 1, description: "1 = todos; >1 reduz a taxa na origem (CDP)" }, width: { type: "number", default: 640, description: "largura máxima dos quadros (160-1920)" }, quality: { type: "number", default: 60, description: "qualidade JPEG (10-100)" }, returnFrames: { type: "number", default: 48, description: "quadros devolvidos/salvos (amostra uniforme; máx 96)" } }, required: [] },
+  run: async ({ serial, tab, durationMs, maxFrames, everyNthFrame, width, quality, returnFrames }) => {
+    const t0 = Date.now();
+    const g = await ensureDevice(serial);
+    if (!g.ok) return devOut({ status: "error", summary: g.summary, data: g.data || {}, telemetry: { execution_time_ms: Date.now() - t0 } });
+    const dur = Math.min(15000, Math.max(250, Math.round(Number(durationMs) || 2500)));
+    let sc;
+    try {
+      sc = await acdpScreencast(g.dev.serial, tab, { durationMs: dur, maxFrames, everyNthFrame, width, quality, returnFrames });
+    } catch (e) {
+      return devOut({ status: "error", summary: `${e.message} — liste com cv_android_inspect {action:"tabs"} (abra o Chrome no celular se estiver vazio)`, data: { action: "screencast", serial: g.dev.serial }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_android_inspect", reason: "Listar as abas do Chrome Android via CDP" }] });
+    }
+    if (!sc.frames.length) {
+      const vis = sc.vis || {};
+      return devOut({ status: "error", summary: `screencast zero quadros em ${dur}ms (capturados=${sc.count}; visibility=${vis.vs ?? "?"} hidden=${vis.hidden ?? "?"}) — aba em fundo não renderiza: abra a aba no Chrome do celular e repita; estática = cv_android_inspect {action:"screen"}`, data: { action: "screencast", captured: sc.count, vis, tab: sc.tab }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    }
+    const saved = acdpSaveScreencast(sc.frames, { tab: sc.tab, captured: sc.count, durationMs: dur, vis: sc.vis });
+    if (!saved.files.length) return devOut({ status: "error", summary: "screencast: quadros recebidos mas falha ao salvar em disco — tente de novo", data: { action: "screencast", captured: sc.count, tab: sc.tab }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    const imgB64 = saved.sheet ? readFileSync(saved.sheet).toString("base64") : String(sc.frames[0].data || "");
+    const summary = `screencast ${sc.tab.title || ""} — ${sc.tab.url || ""}: ${sc.count} quadros em ${dur}ms${saved.fps ? ` (~${saved.fps} fps)` : ""}, ${saved.files.length} salvos em ${saved.dir} | ${saved.sheet ? `folha de contato (${saved.sheet})` : "primeiro quadro"} inline${saved.sheetErr ? ` | folha falhou: ${saved.sheetErr}` : ""} | timestamps em meta.json${sc.count <= 2 ? " | poucos quadros: página quase estática — interaja durante a captura p/ movimento" : ""}`;
+    return { content: [{ type: "text", text: summary }, { type: "image", data: imgB64, mimeType: "image/jpeg" }] };
   },
 });

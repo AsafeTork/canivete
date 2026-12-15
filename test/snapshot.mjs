@@ -7,6 +7,7 @@ import { normalizeProfile, charterText, DEFAULT_PROFILE } from "../src/core/agen
 import { normalizeSecret, secretPublic, upsertSecret, findSecret, removeSecret } from "../src/core/vault.mjs";
 import { normalizeService, mergeServices } from "../src/core/services.mjs";
 import { navTransientErr, navRetryOnce, connRefusedErr, refusedRetry } from "../src/core/retry.mjs";
+import { acdpPickTarget, acdpSampleFrames } from "../src/lib/android-cdp.mjs";
 
 let fail = 0;
 const t = (label, cond, extra = "") => {
@@ -153,6 +154,20 @@ const t = (label, cond, extra = "") => {
   let threw = false;
   try { await refusedRetry(reset, 5, [1]); } catch { threw = true; }
   t("refusedRetry: ECONNRESET NÃO repete (efeito ambíguo)", threw && calls === 1);
+}
+// 12) CDP Android: escolha de alvo + amostragem de quadros (puros, sem device).
+{
+  const tg = [
+    { id: "1", type: "page", title: "Orb azul", url: "http://x/orb", webSocketDebuggerUrl: "ws://a/1" },
+    { id: "2", type: "page", title: "GitHub", url: "https://github.com", webSocketDebuggerUrl: "ws://a/2" },
+    { id: "3", type: "other", title: "bg", url: "chrome://x", webSocketDebuggerUrl: "ws://a/3" },
+  ];
+  t("acdpPick: casa por título/URL só entre pages", acdpPickTarget(tg, "orb")?.id === "1" && acdpPickTarget(tg, "GITHUB")?.id === "2");
+  t("acdpPick: ambíguo/sem match = null; 1 page sem match = ela", acdpPickTarget(tg, "zzz") === null && acdpPickTarget(tg, "") === null && acdpPickTarget([tg[0]], "")?.id === "1" && acdpPickTarget([tg[0]])?.id === "1");
+  const fr = Array.from({ length: 100 }, (_, i) => ({ data: "x".repeat(10), ts: i }));
+  const sm = acdpSampleFrames(fr, 10);
+  t("acdpSample: uniforme mantém pontas e respeita want", sm.length === 10 && sm[0] === fr[0] && sm[9] === fr[99]);
+  t("acdpSample: menos que want devolve tudo", acdpSampleFrames(fr.slice(0, 3), 48).length === 3);
 }
 
 if (fail) {

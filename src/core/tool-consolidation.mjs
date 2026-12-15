@@ -202,15 +202,17 @@ export function installConsol() {
 
   addComposite({
     name: "cv_android_inspect",
-    description: "Consulta o Android conectado: estado, hierarquia da tela ou captura. Escolha action. Para parear use cv_android_connect; para tocar ou digitar use cv_android_act.",
+    description: "Consulta o Android conectado: estado, hierarquia da tela, captura, abas do Chrome (CDP) ou sequência de quadros de uma aba. Escolha action. Para parear use cv_android_connect; para tocar ou digitar use cv_android_act.",
     variants: [
       { action: "status", source: "cv_adb_status" },
       { action: "extract", source: "cv_adb_extract" },
       { action: "screen", source: "cv_adb_screen" },
+      { action: "tabs", source: "cv_adb_tabs" },
+      { action: "screencast", source: "cv_adb_screencast" },
     ],
   });
   addAlias({ name: "cv_android_connect", source: "cv_adb_connect", description: "Pareia/conecta ADB por Wi-Fi e salva o perfil. action qr gera QR na tela do PC p/ escanear no celular (pareamento automático via mDNS); sem device, alarma o dono." });
-  addAlias({ name: "cv_android_act", source: "cv_adb_act", description: "Age no Android conectado: toque, texto, teclas e operações de app." });
+  addAlias({ name: "cv_android_act", source: "cv_adb_act", description: "Age no Android conectado: toque, texto, teclas, operações de app e CDP do Chrome do celular (act {action:\"cdp\",method,params,tab} e {action:\"evaluate\",js,tab})." });
 
   addComposite({
     name: "cv_codespace_status",
