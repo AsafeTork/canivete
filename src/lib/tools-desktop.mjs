@@ -425,6 +425,8 @@ reg("cv_desktop", {
         const prevActive = await activeWindow(s);
         let prevId = null;
         try { const pr = await exec("xdotool", ["getactivewindow"], { timeout: 4000, env: xenv(s) }); prevId = (pr.so || "").trim() || null; } catch {}
+        let beforeIds = new Set();
+        try { beforeIds = new Set((await listWindows(s)).map((w) => w.id).filter(Boolean)); } catch {}
         let pid = null;
         try {
           const ch = spawn(cmd, finalArgs, { detached: true, stdio: "ignore", env: { ...process.env, ...xenv(s) } });
@@ -439,6 +441,11 @@ reg("cv_desktop", {
             const r = await exec("xdotool", ["search", "--pid", String(pid)], { timeout: 3000, env: xenv(s) });
             wid = (r.so || "").trim().split("\n")[0] || null;
           } catch {}
+          // Reuso (Chrome já aberto): o pid é o launcher que morre — a janela nova
+          // é a que aparece no diff de janelas desde antes do spawn.
+          if (!wid) {
+            try { const nw = (await listWindows(s)).find((w) => w.id && !beforeIds.has(w.id)); if (nw) wid = nw.id; } catch {}
+          }
           if (!wid) await new Promise((res) => setTimeout(res, 50));
         }
         let minimized = false;
@@ -448,6 +455,19 @@ reg("cv_desktop", {
           if (prevId) { try { await exec("wmctrl", ["-i", "-b", "add,below", "-r", wid], { timeout: 4000, env: xenv(s) }); } catch {} }
         }
         if (prevId) { try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {} }
+        // Verificação pós-restore: ativação atrasada da janela nova (raça X11
+        // medida: Chrome reusado e Mousepad subiam mesmo minimizando) — se outra
+        // janela assumiu, minimiza a nossa e devolve o foco (teto 1,2s).
+        if (prevId && a.minimize !== false) {
+          const dl2 = Date.now() + 1200;
+          while (Date.now() < dl2) {
+            const nowId = await activeWindowId(s);
+            if (!nowId || nowId === String(parseInt(prevId, 10))) break;
+            if (wid) { try { await exec("wmctrl", ["-i", "-b", "add,hidden", "-r", wid], { timeout: 4000, env: xenv(s) }); } catch {} }
+            try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {}
+            await new Promise((res) => setTimeout(res, 150));
+          }
+        }
         const active = await activeWindow(s);
         return devOut({
           summary: `app aberto em segundo plano: ${cmd} pid=${pid}${wid ? ` janela=${wid}` : " (janela ainda não mapeou)"}${minimized ? " minimizada" : ""} — ativa continua: ${active || prevActive || "?"} (flash inevitável do 1º frame; reuso de janela aberta dispensa abrir)`,
