@@ -1226,6 +1226,11 @@ async function ubTrustedMove(tabId, x, y) {
     const maxFrames = clampN(a.maxFrames, 240, 1, 600);
     const want = clampN(a.returnFrames, 48, 1, 96);
     const target = await ubDbgEnsure(id);
+    // Diagnóstico p/ erro acionável: aba oculta/janela não focada pausa o render
+    // (oclusão) e o screencast sai vazio — devolve visibility/foco junto.
+    let visInfo = {}, winFocused = null;
+    try { const [pr] = await chrome.scripting.executeScript({ target: { tabId: id }, func: () => ({ hidden: document.hidden, vs: document.visibilityState }) }); visInfo = (pr && pr.result) || {}; } catch {}
+    try { const w = await chrome.windows.get(t0.windowId); winFocused = !!w.focused; } catch {}
     const frames = [];
     let ackChain = Promise.resolve();
     const onEvent = (src, method, params) => {
@@ -1236,6 +1241,7 @@ async function ubTrustedMove(tabId, x, y) {
     };
     chrome.debugger.onEvent.addListener(onEvent);
     try {
+      await chrome.debugger.sendCommand(target, "Page.enable").catch(() => {});
       await chrome.debugger.sendCommand(target, "Page.startScreencast", {
         format: "jpeg",
         quality: clampN(a.quality, 60, 10, 100),
@@ -1260,7 +1266,7 @@ async function ubTrustedMove(tabId, x, y) {
     let totalB = sampled.reduce((s, f) => s + f.data.length, 0);
     while (sampled.length > 12 && totalB > 2500000) { sampled = sampled.filter((_, i) => i % 2 === 0); totalB = sampled.reduce((s, f) => s + f.data.length, 0); }
     const t2 = await getTabOrThrow(id).catch(() => t0);
-    return { frames: sampled, count: frames.length, broughtFront, tab: { id, title: t2.title || t0.title || "", url: t2.url || t0.url || "" } };
+    return { frames: sampled, count: frames.length, broughtFront, vis: visInfo, winFocused, tab: { id, title: t2.title || t0.title || "", url: t2.url || t0.url || "" } };
   }
   if (cmd === "tab.shot") {
     // NUNCA troca de aba: só fotografa a aba VISÍVEL (fundo = sem print, use read)

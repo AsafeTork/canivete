@@ -1148,7 +1148,7 @@ reg("cv_ubrowser_shot", {
 });
 
 reg("cv_ubrowser_screencast", {
-  description: "Captura SEQUENCIAL de quadros da aba LOGADA do dono (eventos Page.screencastFrame via extensão — o CDP genérico do act NÃO entrega eventos): grava durationMs, salva os quadros amostrados em disco + folha de contato (imagem inline) com timestamps em meta.json. Aba em fundo não emite (render pausado): bringFront:true seleciona a aba na janela SEM focar o SO. Para gesto/animação/movimento em página logada é ESTA tool; estática = screenshot.",
+  description: "Captura SEQUENCIAL de quadros da aba LOGADA do dono (eventos Page.screencastFrame via extensão — o CDP genérico do act NÃO entrega eventos): grava durationMs, salva os quadros amostrados em disco + folha de contato (imagem inline) com timestamps em meta.json. Aba em fundo não emite (render pausado): bringFront:true seleciona a aba na janela SEM focar o SO; janela oculta/não focada também pode pausar o render (0 quadros vêm com visibility/foco no erro) — movimento pede janela visível. Para gesto/animação/movimento em página logada é ESTA tool; estática = screenshot.",
   inputSchema: { type: "object", properties: { tabId: { type: "number" }, tab: { type: "string", description: "trecho do título/URL (resolve p/ tabId; IDs mudam)" }, durationMs: { type: "number", default: 2500, description: "duração da captura (250-15000ms)" }, maxFrames: { type: "number", default: 240, description: "máximo de quadros coletados na origem" }, everyNthFrame: { type: "number", default: 1, description: "1 = todos; >1 reduz a taxa na origem (CDP)" }, width: { type: "number", default: 640, description: "largura máxima dos quadros (160-1920)" }, quality: { type: "number", default: 60, description: "qualidade JPEG (10-100)" }, returnFrames: { type: "number", default: 48, description: "quadros devolvidos/salvos (amostra uniforme; máx 96)" }, bringFront: { type: "boolean", default: false, description: "seleciona a aba na janela se estiver em fundo (sem focar a janela no SO)" }, profile: { type: "string", description: "clientId de um perfil conectado (multi-perfil) — omitir = mais recente" } }, required: [] },
   run: async ({ tabId, tab, durationMs, maxFrames, everyNthFrame, width, quality, returnFrames, bringFront, profile }) => {
     const t0 = Date.now();
@@ -1162,7 +1162,13 @@ reg("cv_ubrowser_screencast", {
     const frames = Array.isArray(r.data?.frames) ? r.data.frames : [];
     const tb = (r.data?.tab && typeof r.data.tab === "object") ? r.data.tab : {};
     const captured = Number(r.data?.count) || frames.length;
-    if (!frames.length) return devOut({ status: "error", summary: `screencast zero quadros em ${dur}ms (capturados=${captured}) — página estática sem repaint ou aba não renderizando: aumente durationMs, interaja antes (act click/scroll) ou use screenshot p/ estática | ${UB_FB}`, data: { action: "screencast", captured, ...(tb.id !== undefined ? { tabId: tb.id } : {}), ...(tb.url ? { url: tb.url } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    if (!frames.length) {
+      const visD = (r.data && r.data.vis) || {};
+      const wf = r.data ? r.data.winFocused : null;
+      const visNote = `visibility=${visD.vs ?? "?"} hidden=${visD.hidden ?? "?"} janelaFocada=${wf ?? "?"}`;
+      const occHint = wf === false ? " — janela não focada/oculta pausa o render (Chrome throttla aba oculta): capture com o Chrome visível (activate focused:true) p/ movimento" : "";
+      return devOut({ status: "error", summary: `screencast zero quadros em ${dur}ms (capturados=${captured}; ${visNote})${occHint} — ou página estática sem repaint: interaja antes (act click/scroll) ou use screenshot p/ estática | ${UB_FB}`, data: { action: "screencast", captured, vis: visD, winFocused: wf, broughtFront: !!r.data?.broughtFront, ...(tb.id !== undefined ? { tabId: tb.id } : {}), ...(tb.url ? { url: tb.url } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    }
     const dir = join(tmpdir(), `canivete-screencast-${Date.now().toString(36)}`);
     mkdirSync(dir, { recursive: true });
     const files = [];
