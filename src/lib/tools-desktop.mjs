@@ -427,27 +427,46 @@ reg("cv_desktop", {
         try { const pr = await exec("xdotool", ["getactivewindow"], { timeout: 4000, env: xenv(s) }); prevId = (pr.so || "").trim() || null; } catch {}
         let beforeIds = new Set();
         try { beforeIds = new Set((await listWindows(s)).map((w) => w.id).filter(Boolean)); } catch {}
+        // Caça-janela desde ANTES do spawn: poll de ~5ms no _NET_CLIENT_LIST e
+        // hide+below no ato em que a janela nova surge — antes ela mapeava na
+        // frente e só voltava depois (flash visível repetido, medido pelo dono).
+        let wid = null;
+        let pollBusy = false;
+        const hideWid = async (id) => { try { await exec("bash", ["-lc", `wmctrl -i -b add,hidden -r ${id} && wmctrl -i -b add,below -r ${id}`], { timeout: 4000, env: xenv(s) }); } catch {} };
+        const poller = setInterval(() => {
+          if (pollBusy || wid) return;
+          pollBusy = true;
+          exec("xprop", ["-root", "_NET_CLIENT_LIST"], { timeout: 2000, env: xenv(s) }).then(async (r) => {
+            try {
+              const ids = (String(r.so || "").match(/0x[0-9a-fA-F]+/g) || []).map((x) => x.toLowerCase());
+              const nw = ids.find((id) => ![...beforeIds].some((b) => String(b).toLowerCase() === id));
+              if (nw && !wid) { wid = nw; await hideWid(nw); }
+            } catch {} finally { pollBusy = false; }
+          }).catch(() => { pollBusy = false; });
+        }, 5);
+        poller.unref?.();
         let pid = null;
         try {
           const ch = spawn(cmd, finalArgs, { detached: true, stdio: "ignore", env: { ...process.env, ...xenv(s) } });
           ch.once("error", () => {});
           ch.unref();
           pid = ch.pid;
-        } catch (e) { return fail(`open-app falhou ao iniciar "${cmd}": ${e.message}`); }
-        let wid = null;
+        } catch (e) { clearInterval(poller); return fail(`open-app falhou ao iniciar "${cmd}": ${e.message}`); }
         const dl = Date.now() + 6000;
         while (Date.now() < dl && !wid) {
           try {
             const r = await exec("xdotool", ["search", "--pid", String(pid)], { timeout: 3000, env: xenv(s) });
             wid = (r.so || "").trim().split("\n")[0] || null;
+            if (wid) await hideWid(wid);
           } catch {}
           // Reuso (Chrome já aberto): o pid é o launcher que morre — a janela nova
           // é a que aparece no diff de janelas desde antes do spawn.
           if (!wid) {
-            try { const nw = (await listWindows(s)).find((w) => w.id && !beforeIds.has(w.id)); if (nw) wid = nw.id; } catch {}
+            try { const nw = (await listWindows(s)).find((w) => w.id && !beforeIds.has(w.id)); if (nw) { wid = nw.id; await hideWid(wid); } } catch {}
           }
           if (!wid) await new Promise((res) => setTimeout(res, 50));
         }
+        clearInterval(poller);
         let minimized = false;
         if (wid && a.minimize !== false) {
           try { const r = await exec("wmctrl", ["-i", "-b", "add,hidden", "-r", wid], { timeout: 4000, env: xenv(s) }); minimized = r.code === 0; } catch {}
