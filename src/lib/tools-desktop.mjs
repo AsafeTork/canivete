@@ -457,14 +457,16 @@ reg("cv_desktop", {
         if (prevId) { try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {} }
         // Verificação pós-restore: ativação atrasada da janela nova (raça X11
         // medida: Chrome reusado e Mousepad subiam mesmo minimizando) — se outra
-        // janela assumiu, minimiza a nossa e devolve o foco (teto 1,2s).
+        // janela assumiu, minimiza a nossa e devolve o foco. Vigia os 2s inteiros
+        // (sair no 1º check correto era o bug: a ativação chega depois).
         if (prevId && a.minimize !== false) {
-          const dl2 = Date.now() + 1200;
+          const dl2 = Date.now() + 2000;
           while (Date.now() < dl2) {
             const nowId = await activeWindowId(s);
-            if (!nowId || nowId === String(parseInt(prevId, 10))) break;
-            if (wid) { try { await exec("wmctrl", ["-i", "-b", "add,hidden", "-r", wid], { timeout: 4000, env: xenv(s) }); } catch {} }
-            try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {}
+            if (nowId && nowId !== String(parseInt(prevId, 10))) {
+              if (wid) { try { await exec("wmctrl", ["-i", "-b", "add,hidden", "-r", wid], { timeout: 4000, env: xenv(s) }); } catch {} }
+              try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {}
+            }
             await new Promise((res) => setTimeout(res, 150));
           }
         }
