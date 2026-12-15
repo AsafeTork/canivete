@@ -480,11 +480,13 @@ reg("cv_desktop", {
         // (sair no 1º check correto era o bug: a ativação chega depois).
         if (prevId && a.minimize !== false) {
           const dl2 = Date.now() + 2000;
+          let restores = 0;
           while (Date.now() < dl2) {
             const nowId = await activeWindowId(s);
             if (nowId && nowId !== String(parseInt(prevId, 10))) {
               if (wid) { try { await exec("wmctrl", ["-i", "-b", "add,hidden", "-r", wid], { timeout: 4000, env: xenv(s) }); } catch {} }
               try { await exec("wmctrl", ["-i", "-a", prevId], { timeout: 4000, env: xenv(s) }); } catch {}
+              if (++restores >= 3) break; // dono alternando na mão: a troca manual dele vence
             }
             await new Promise((res) => setTimeout(res, 150));
           }

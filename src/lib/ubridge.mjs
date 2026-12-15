@@ -667,14 +667,15 @@ function ubSend(cmd, args = {}, timeoutMs = UB_TIMEOUT_MS, target = null) {
   if (!ubFocusSensitive(cmd, args)) return dispatch();
   return (async () => {
     const prev = await ubFocusPrev();
-    let restored = false, stop = false;
+    let restored = false, stop = false, restores = 0;
     // Poll DURANTE o comando: a elevação acontece no despacho trusted e o handler
     // dura segundos (settle interno) — restaura ao detectar (~150ms), não só no retorno.
+    // Teto de 3 restaurações: dono alternando na mão durante a operação vence.
     const poller = (async () => {
       while (!stop) {
         await new Promise((res) => setTimeout(res, 150));
         if (stop) break;
-        if (await ubFocusRestore(prev)) restored = true;
+        if (await ubFocusRestore(prev)) { restored = true; if (++restores >= 3) break; }
       }
     })();
     const r = await dispatch();
