@@ -184,8 +184,10 @@ async function proxyMcp(msg) {
     if (!temId) return; // notification: daemon não devolve resposta
     const vazio = !j || (Array.isArray(j) ? j.length === 0 : Object.keys(j).length === 0);
     if (!r.ok || vazio) return sendToHost({ jsonrpc: "2.0", id: ids.find((i) => i !== undefined), error: { code: -32603, message: `daemon MCP (:${MCP_HTTP_PORT}) HTTP ${r.status}${vazio ? " sem corpo" : ""} — confira o token (~/.config/canivete/token.txt) e a saúde do serviço canivete` } });
-    if (isArray && Array.isArray(j)) { for (const item of j) sendToHost(item); return; }
-    sendToHost(Array.isArray(j) ? j[0] : j);
+    // resposta em lote (ex.: request único + notificação list_changed anexada):
+    // repassa TODOS os itens — truncar ao primeiro perdia o aviso de catálogo novo.
+    if (Array.isArray(j)) { for (const item of j) sendToHost(item); return; }
+    sendToHost(j);
   } catch (e) {
     if (temId) sendToHost({ jsonrpc: "2.0", id: ids.find((i) => i !== undefined), error: { code: -32603, message: `daemon MCP (:${MCP_HTTP_PORT}) inacessível (${String(e?.cause?.code || e?.message || e).slice(0, 80)}) — serviço canivete caiu? 'systemctl --user restart canivete' (ou pare o daemon p/ este stdio assumir as portas)` } });
   }

@@ -1173,9 +1173,9 @@ reg("cv_ubrowser_screencast", {
     const tsList = files.map((f) => f.ts).filter((v) => typeof v === "number");
     const fps = tsList.length >= 2 && tsList[tsList.length - 1] > tsList[0] ? Math.round(((tsList.length - 1) / (tsList[tsList.length - 1] - tsList[0])) * 10) / 10 : null;
     // folha de contato: até 12 amostras uniformes em grade (completando com repetição do último)
-    let sheet = null, sheetErr = null;
+    let sheet = null, sheetErr = null, want = 0;
     try {
-      const want = Math.min(12, files.length);
+      want = Math.min(12, files.length);
       const pickIdx = [];
       for (let i = 0; i < want; i++) pickIdx.push(Math.round((i * (files.length - 1)) / Math.max(1, want - 1)));
       const cols = want <= 1 ? 1 : want <= 4 ? want : 4;
@@ -1193,7 +1193,7 @@ reg("cv_ubrowser_screencast", {
     } catch (e) { sheetErr = String(e?.message || e).slice(0, 120); }
     try { writeFileSync(join(dir, "meta.json"), JSON.stringify({ tab: tb, captured, returned: files.length, durationMs: dur, fps, broughtFront: !!r.data?.broughtFront, timestamps: files.map((f) => f.ts), sheet }, null, 2)); } catch {}
     const imgB64 = sheet ? readFileSync(sheet).toString("base64") : String(frames[0].data || "");
-    const imgWhat = sheet ? `folha de contato ${want <= 12 ? files.length : files.length} quadros amostrados (${join(dir, "sheet.jpg")})` : "primeiro quadro (folha de contato indisponível)";
+    const imgWhat = sheet ? `folha de contato com ${want} amostras (${join(dir, "sheet.jpg")})` : "primeiro quadro (folha de contato indisponível)";
     const summary = `screencast ${tb.title || ""} — ${tb.url || ""}: ${captured} quadros em ${dur}ms${fps ? ` (~${fps} fps)` : ""}, ${files.length} salvos em ${dir} | ${imgWhat} inline${sheetErr ? ` | folha falhou: ${sheetErr}` : ""} | timestamps em meta.json${r.data?.broughtFront ? " | aba selecionada na janela (bringFront, foco do SO intocado)" : ""}${captured <= 2 ? " | poucos quadros: página quase estática — interaja durante a captura p/ movimento" : ""}`;
     return { content: [{ type: "text", text: summary }, { type: "image", data: imgB64, mimeType: "image/jpeg" }] };
   },
