@@ -309,6 +309,14 @@ if (!proxyMode && httpIdx < 0 && String(process.env.CANIVETE_NO_AUTOUPDATE || ""
   const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const gitA = (args) => new Promise((res) => execFile("git", args, { cwd: SELF_ROOT, timeout: 30000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, so) => res(e ? null : String(so || "").trim())));
   let bootHead = null, busySelf = false;
+  const doReexec = (now) => {
+    process.stderr.write(`[canivete] self-update stdio: ${String(bootHead).slice(0, 12)} → ${String(now).slice(0, 12)} — re-exec com código novo\n`);
+    try { rl.close(); } catch {}
+    try { process.stdin.pause(); } catch {}
+    const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2).filter((a) => a !== "--catalog")], { stdio: "inherit", env: process.env, cwd: process.cwd() });
+    child.once("error", () => {});
+    setTimeout(() => process.exit(0), 30);
+  };
   const tickSelf = async () => {
     if (busySelf) return;
     busySelf = true;
@@ -317,21 +325,17 @@ if (!proxyMode && httpIdx < 0 && String(process.env.CANIVETE_NO_AUTOUPDATE || ""
       const branch = await gitA(["branch", "--show-current"]);
       if (branch !== "main") return;
       if (await gitA(["status", "--porcelain"])) return; // sujo: não mexe
+      // disco já divergiu do boot (ff do daemon, commit local): re-exec direto
+      const local0 = await gitA(["rev-parse", "HEAD"]);
+      if (local0 && local0 !== bootHead) { doReexec(local0); return; }
       await gitA(["fetch", "--quiet", "origin", "main"]).catch(() => null);
       const remote = await gitA(["rev-parse", "origin/main"]);
       const local = await gitA(["rev-parse", "HEAD"]);
       if (remote && local && remote !== local) {
         if ((await gitA(["merge-base", "--is-ancestor", "HEAD", "origin/main"])) === null) return;
         await gitA(["merge", "--ff-only", "--quiet", "origin/main"]);
-      }
-      const now = await gitA(["rev-parse", "HEAD"]);
-      if (now && bootHead && now !== bootHead) {
-        process.stderr.write(`[canivete] self-update stdio: ${bootHead.slice(0, 12)} → ${now.slice(0, 12)} — re-exec com código novo\n`);
-        try { rl.close(); } catch {}
-        try { process.stdin.pause(); } catch {}
-        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2).filter((a) => a !== "--catalog")], { stdio: "inherit", env: process.env, cwd: process.cwd() });
-        child.once("error", () => {});
-        setTimeout(() => process.exit(0), 30);
+        const now = await gitA(["rev-parse", "HEAD"]);
+        if (now && now !== bootHead) doReexec(now);
       }
     } catch {} finally { busySelf = false; }
   };
