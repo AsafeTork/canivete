@@ -186,7 +186,7 @@ export function installConsol() {
 
   addComposite({
     name: "cv_owner_inspect",
-    description: "Chrome logado: overview {tab,goal} acha alvos; read lê texto; snapshot {find} detalha; tabs/status só se necessário.",
+    description: "Chrome logado: overview {tab,goal} acha alvos; read lê texto; snapshot {find} detalha; screencast captura sequência de quadros (animação/gesto); tabs/status só se necessário.",
     variants: [
       { action: "status", source: "cv_ubrowser_status" },
       { action: "tabs", source: "cv_ubrowser_tabs" },
@@ -194,9 +194,10 @@ export function installConsol() {
       { action: "snapshot", source: "cv_ubrowser_snapshot" },
       { action: "overview", source: "cv_ubrowser_overview" },
       { action: "screenshot", source: "cv_ubrowser_shot" },
+      { action: "screencast", source: "cv_ubrowser_screencast" },
     ],
   });
-  addAlias({ name: "cv_owner_act", source: "cv_ubrowser_act", description: "Age sem roubar foco: goto {url,snap:true,goal} retorna alvos; click/fill mostram efeito. Reuse abas do grupo; feche as concluídas (limite soft 12 — o retorno avisa ao passar)." });
+  addAlias({ name: "cv_owner_act", source: "cv_ubrowser_act", description: "Age sem roubar foco: goto {url,snap:true,goal} retorna alvos; click/fill mostram efeito. Reuse abas do grupo; feche as concluídas (limite soft 12 — o retorno avisa ao passar). CDP genérico não entrega eventos (screencastFrame): sequência de quadros da aba logada é inspect {action:\"screencast\"}." });
   addAlias({ name: "cv_owner_alerts", source: "cv_ubrowser_alerts", description: "Lê e consome alertas pendentes da sessão Chrome do dono." });
 
   addComposite({

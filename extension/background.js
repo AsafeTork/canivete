@@ -1206,6 +1206,62 @@ async function ubTrustedMove(tabId, x, y) {
     try { setTimeout(() => { try { chrome.runtime.reload(); } catch {} }, 800); } catch {}
     return { reloading: true, bg: UB_BG, note: "extensão recarregando — a ponte reconecta sozinha em segundos" };
   }
+  if (cmd === "tab.screencast") {
+    // Sequência de quadros da aba LOGADA via eventos CDP (Page.screencastFrame):
+    // o tab.cdp genérico é request/response e NÃO entrega eventos — este comando
+    // coleta a rajada inteira no SW (ack por frame) e devolve amostra com tetos.
+    // Aba oculta não renderiza → erro acionável; bringFront:true seleciona a aba
+    // na janela (tabs.update intra-janela, SEM windows.update: foco do SO intocado).
+    const id = a.tabId || (await activeTabId());
+    const t0 = await getTabOrThrow(id);
+    const clampN = (v, dflt, lo, hi) => { const n = Number(v); return Number.isFinite(n) ? Math.min(hi, Math.max(lo, Math.round(n))) : dflt; };
+    let activeNow = false;
+    try { const [act] = await chrome.tabs.query({ windowId: t0.windowId, active: true }); activeNow = !!(act && act.id === id); } catch {}
+    let broughtFront = false;
+    if (!activeNow) {
+      if (a.bringFront === true) { await chrome.tabs.update(id, { active: true }); broughtFront = true; activeNow = true; }
+      else throw new Error(`aba ${id} em segundo plano não emite screencast (render pausado) — selecione-a com activate {focused:true} ou screencast {bringFront:true} (seleciona na janela sem focar o SO)`);
+    }
+    const durMs = clampN(a.durationMs, 2500, 250, 15000);
+    const maxFrames = clampN(a.maxFrames, 240, 1, 600);
+    const want = clampN(a.returnFrames, 48, 1, 96);
+    const target = await ubDbgEnsure(id);
+    const frames = [];
+    let ackChain = Promise.resolve();
+    const onEvent = (src, method, params) => {
+      if (!src || src.tabId !== id || method !== "Page.screencastFrame" || !params?.data) return;
+      if (frames.length < maxFrames) frames.push({ data: params.data, ts: params.metadata?.timestamp ?? null });
+      const sid = params.sessionId;
+      ackChain = ackChain.then(() => chrome.debugger.sendCommand(target, "Page.screencastFrameAck", { sessionId: sid }).catch(() => {})).catch(() => {});
+    };
+    chrome.debugger.onEvent.addListener(onEvent);
+    try {
+      await chrome.debugger.sendCommand(target, "Page.startScreencast", {
+        format: "jpeg",
+        quality: clampN(a.quality, 60, 10, 100),
+        maxWidth: clampN(a.width, 640, 160, 1920),
+        everyNthFrame: Math.max(1, clampN(a.everyNthFrame, 1, 1, 60)),
+      });
+      await new Promise((res) => setTimeout(res, durMs));
+      await ackChain.catch(() => {});
+    } finally {
+      try { await chrome.debugger.sendCommand(target, "Page.stopScreencast"); } catch {}
+      try { chrome.debugger.onEvent.removeListener(onEvent); } catch {}
+    }
+    await ackChain.catch(() => {});
+    // Amostra de retorno com tetos (contagem + bytes): a sequência completa fica
+    // nos timestamps/contagem; o teto protege o transporte /result do bridge.
+    let sampled = frames;
+    if (sampled.length > want) {
+      const picked = [];
+      for (let i = 0; i < want; i++) picked.push(sampled[Math.round((i * (sampled.length - 1)) / Math.max(1, want - 1))]);
+      sampled = picked;
+    }
+    let totalB = sampled.reduce((s, f) => s + f.data.length, 0);
+    while (sampled.length > 12 && totalB > 2500000) { sampled = sampled.filter((_, i) => i % 2 === 0); totalB = sampled.reduce((s, f) => s + f.data.length, 0); }
+    const t2 = await getTabOrThrow(id).catch(() => t0);
+    return { frames: sampled, count: frames.length, broughtFront, tab: { id, title: t2.title || t0.title || "", url: t2.url || t0.url || "" } };
+  }
   if (cmd === "tab.shot") {
     // NUNCA troca de aba: só fotografa a aba VISÍVEL (fundo = sem print, use read)
     const id = a.tabId || (await activeTabId());

@@ -1,7 +1,7 @@
 // id: owner — tools do Chrome logado do dono (ubrowser_*)
 import { spawn, spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync, readdirSync, unlinkSync, writeFileSync, mkdirSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { sleep } from "../core/retry.mjs";
 import { reg, devOut, trimOut } from "./ctx.mjs";
@@ -1144,6 +1144,58 @@ reg("cv_ubrowser_shot", {
     const tb = (r.data?.tab && typeof r.data.tab === "object") ? r.data.tab : {};
     const tbId = tb.id !== undefined && tb.id !== null ? `tabId ${tb.id} — aja nesta aba (act/read aceitam tabId:${tb.id})` : "";
     return { content: [{ type: "text", text: `Screenshot ${tb.title || ""} — ${tb.url || ""} (${kb} kB base64${truncated ? ", truncado em 1500k chars" : ""})${tip}${tbId ? ` | ${tbId}` : ""}` }, { type: "image", data: truncated ? b64.slice(0, 1500000) : b64, mimeType: mime }] };
+  },
+});
+
+reg("cv_ubrowser_screencast", {
+  description: "Captura SEQUENCIAL de quadros da aba LOGADA do dono (eventos Page.screencastFrame via extensão — o CDP genérico do act NÃO entrega eventos): grava durationMs, salva os quadros amostrados em disco + folha de contato (imagem inline) com timestamps em meta.json. Aba em fundo não emite (render pausado): bringFront:true seleciona a aba na janela SEM focar o SO. Para gesto/animação/movimento em página logada é ESTA tool; estática = screenshot.",
+  inputSchema: { type: "object", properties: { tabId: { type: "number" }, tab: { type: "string", description: "trecho do título/URL (resolve p/ tabId; IDs mudam)" }, durationMs: { type: "number", default: 2500, description: "duração da captura (250-15000ms)" }, maxFrames: { type: "number", default: 240, description: "máximo de quadros coletados na origem" }, everyNthFrame: { type: "number", default: 1, description: "1 = todos; >1 reduz a taxa na origem (CDP)" }, width: { type: "number", default: 640, description: "largura máxima dos quadros (160-1920)" }, quality: { type: "number", default: 60, description: "qualidade JPEG (10-100)" }, returnFrames: { type: "number", default: 48, description: "quadros devolvidos/salvos (amostra uniforme; máx 96)" }, bringFront: { type: "boolean", default: false, description: "seleciona a aba na janela se estiver em fundo (sem focar a janela no SO)" }, profile: { type: "string", description: "clientId de um perfil conectado (multi-perfil) — omitir = mais recente" } }, required: [] },
+  run: async ({ tabId, tab, durationMs, maxFrames, everyNthFrame, width, quality, returnFrames, bringFront, profile }) => {
+    const t0 = Date.now();
+    const tgt = await ubTarget(profile, tabId, tab);
+    if (!tgt.ok) return devOut({ status: "error", summary: tgt.summary, data: { profile: String(profile ?? "") }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    const dur = Math.min(15000, Math.max(250, Math.round(Number(durationMs) || 2500)));
+    const to = Math.min(300000, Math.max(UB_TIMEOUT_MS, dur + 45000));
+    const r = await ubSend("tab.screencast", { tabId, tab, durationMs: dur, maxFrames, everyNthFrame, width, quality, bringFront: bringFront === true, returnFrames }, to, tgt.id);
+    if (r.__offline || r.__timeout) return devOut({ status: "error", summary: r.__offline ? UB_OFF_FULL : `${ubTimeoutMsg(to)} | ${UB_FB}`, data: { action: "screencast" }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    if (!r.ok) return devOut({ status: "error", summary: `extensão: ${r.error} | ${UB_FB}`, data: { action: "screencast" }, telemetry: { execution_time_ms: Date.now() - t0 }, next: [{ tool: "cv_owner_act", reason: "Traga a aba à frente (activate focused:true) ou screencast {bringFront:true} e tente de novo" }] });
+    const frames = Array.isArray(r.data?.frames) ? r.data.frames : [];
+    const tb = (r.data?.tab && typeof r.data.tab === "object") ? r.data.tab : {};
+    const captured = Number(r.data?.count) || frames.length;
+    if (!frames.length) return devOut({ status: "error", summary: `screencast zero quadros em ${dur}ms (capturados=${captured}) — página estática sem repaint ou aba não renderizando: aumente durationMs, interaja antes (act click/scroll) ou use screenshot p/ estática | ${UB_FB}`, data: { action: "screencast", captured, ...(tb.id !== undefined ? { tabId: tb.id } : {}), ...(tb.url ? { url: tb.url } : {}) }, telemetry: { execution_time_ms: Date.now() - t0 } });
+    const dir = join(tmpdir(), `canivete-screencast-${Date.now().toString(36)}`);
+    mkdirSync(dir, { recursive: true });
+    const files = [];
+    for (let i = 0; i < frames.length; i++) {
+      const f = join(dir, `frame-${String(i + 1).padStart(5, "0")}.jpg`);
+      try { writeFileSync(f, Buffer.from(String(frames[i].data || ""), "base64")); files.push({ file: f, ts: frames[i].ts ?? null }); } catch {}
+    }
+    const tsList = files.map((f) => f.ts).filter((v) => typeof v === "number");
+    const fps = tsList.length >= 2 && tsList[tsList.length - 1] > tsList[0] ? Math.round(((tsList.length - 1) / (tsList[tsList.length - 1] - tsList[0])) * 10) / 10 : null;
+    // folha de contato: até 12 amostras uniformes em grade (completando com repetição do último)
+    let sheet = null, sheetErr = null;
+    try {
+      const want = Math.min(12, files.length);
+      const pickIdx = [];
+      for (let i = 0; i < want; i++) pickIdx.push(Math.round((i * (files.length - 1)) / Math.max(1, want - 1)));
+      const cols = want <= 1 ? 1 : want <= 4 ? want : 4;
+      const rows = Math.max(1, Math.ceil(want / cols));
+      const total = cols * rows;
+      for (let i = 0; i < total; i++) {
+        const srcF = files[pickIdx[Math.min(i, want - 1)]].file;
+        writeFileSync(join(dir, `sheet-in-${String(i + 1).padStart(2, "0")}.jpg`), readFileSync(srcF));
+      }
+      const out = join(dir, "sheet.jpg");
+      const ff = spawnSync("ffmpeg", ["-y", "-hide_banner", "-loglevel", "error", "-pattern_type", "glob", "-framerate", "1", "-i", join(dir, "sheet-in-*.jpg"), "-vf", `tile=${cols}x${rows}:margin=4:padding=4`, "-frames:v", "1", out], { timeout: 60000 });
+      if (ff.status === 0 && existsSync(out)) sheet = out;
+      else sheetErr = String(ff.stderr || "ffmpeg falhou").slice(-160);
+      for (let i = 0; i < total; i++) { try { unlinkSync(join(dir, `sheet-in-${String(i + 1).padStart(2, "0")}.jpg`)); } catch {} }
+    } catch (e) { sheetErr = String(e?.message || e).slice(0, 120); }
+    try { writeFileSync(join(dir, "meta.json"), JSON.stringify({ tab: tb, captured, returned: files.length, durationMs: dur, fps, broughtFront: !!r.data?.broughtFront, timestamps: files.map((f) => f.ts), sheet }, null, 2)); } catch {}
+    const imgB64 = sheet ? readFileSync(sheet).toString("base64") : String(frames[0].data || "");
+    const imgWhat = sheet ? `folha de contato ${want <= 12 ? files.length : files.length} quadros amostrados (${join(dir, "sheet.jpg")})` : "primeiro quadro (folha de contato indisponível)";
+    const summary = `screencast ${tb.title || ""} — ${tb.url || ""}: ${captured} quadros em ${dur}ms${fps ? ` (~${fps} fps)` : ""}, ${files.length} salvos em ${dir} | ${imgWhat} inline${sheetErr ? ` | folha falhou: ${sheetErr}` : ""} | timestamps em meta.json${r.data?.broughtFront ? " | aba selecionada na janela (bringFront, foco do SO intocado)" : ""}${captured <= 2 ? " | poucos quadros: página quase estática — interaja durante a captura p/ movimento" : ""}`;
+    return { content: [{ type: "text", text: summary }, { type: "image", data: imgB64, mimeType: "image/jpeg" }] };
   },
 });
 
