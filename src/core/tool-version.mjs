@@ -4,9 +4,11 @@
 import { createHash } from "node:crypto";
 
 export function toolsHashOf(tools) {
-  const names = [...tools.entries()]
+  // Inclui descrição + schema: ação nova num enum existente (ex.: screencast no
+  // cv_owner_inspect) TEM que mudar o hash, senão cliente nenhum é avisado.
+  const parts = [...tools.entries()]
     .filter(([, t]) => t && t.public !== false)
-    .map(([n]) => n)
-    .sort();
-  return createHash("sha1").update(names.join("\n")).digest("hex").slice(0, 12);
+    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+    .map(([n, t]) => `${n}\n${t.description || ""}\n${JSON.stringify(t.inputSchema || {})}`);
+  return createHash("sha1").update(parts.join("\n---\n")).digest("hex").slice(0, 12);
 }

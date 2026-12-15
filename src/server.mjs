@@ -2,7 +2,9 @@
 // canivete — MCP universal (qualquer CLI via stdio): fs+exec, web, apis, tasks, devengine, browsers.
 // Modo remoto (sem restart do host p/ trocar código): node src/server.mjs --http 19423
 import { createInterface } from "node:readline";
-import { join } from "node:path";
+import { spawn, execFile } from "node:child_process";
+import { join, dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { TOOLS, reg, out, sendToHost, CTX, CTX_BUDGET, visibleTools, toolCount, agentCharter } from "./lib/ctx.mjs";
 import { TOOL_GROUPS, groupOf as groupOfCore, firstSentence as firstSentenceCore } from "./core/taxonomy.mjs";
 import { installConsol } from "./core/tool-consolidation.mjs";
@@ -295,3 +297,43 @@ rl.on("line", async (raw) => {
   const resp = await dispatchStdio(msg, TOOLS, sendToHost, MCP_AGENT_SESSION_ID, agentCharter());
   if (resp) sendToHost(resp);
 });
+
+// Self-update do stdio SEM daemon (não-proxy): o daemon faz ff+restart dele e os
+// proxies ganham list_changed pelo toolsHash; um stdio que assumiu as portas sem
+// daemon nunca relia o disco. Aqui: a cada 60s, fetch+ff em main (árvore limpa) e,
+// se o HEAD em disco divergir do boot, re-exec herdando stdin/stdout — o host
+// (Codex) nem percebe: mensagens em trânsito ficam no pipe p/ o processo novo.
+if (!proxyMode && httpIdx < 0 && String(process.env.CANIVETE_NO_AUTOUPDATE || "") !== "1" && String(process.env.CANIVETE_NO_SELFUPDATE || "") !== "1") {
+  const SELF_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const gitA = (args) => new Promise((res) => execFile("git", args, { cwd: SELF_ROOT, timeout: 30000, env: { ...process.env, GIT_TERMINAL_PROMPT: "0" } }, (e, so) => res(e ? null : String(so || "").trim())));
+  let bootHead = null, busySelf = false;
+  const tickSelf = async () => {
+    if (busySelf) return;
+    busySelf = true;
+    try {
+      if (!bootHead) { bootHead = await gitA(["rev-parse", "HEAD"]); return; }
+      const branch = await gitA(["branch", "--show-current"]);
+      if (branch !== "main") return;
+      if (await gitA(["status", "--porcelain"])) return; // sujo: não mexe
+      await gitA(["fetch", "--quiet", "origin", "main"]).catch(() => null);
+      const remote = await gitA(["rev-parse", "origin/main"]);
+      const local = await gitA(["rev-parse", "HEAD"]);
+      if (remote && local && remote !== local) {
+        if ((await gitA(["merge-base", "--is-ancestor", "HEAD", "origin/main"])) === null) return;
+        await gitA(["merge", "--ff-only", "--quiet", "origin/main"]);
+      }
+      const now = await gitA(["rev-parse", "HEAD"]);
+      if (now && bootHead && now !== bootHead) {
+        process.stderr.write(`[canivete] self-update stdio: ${bootHead.slice(0, 12)} → ${now.slice(0, 12)} — re-exec com código novo\n`);
+        try { rl.close(); } catch {}
+        try { process.stdin.pause(); } catch {}
+        const child = spawn(process.execPath, [fileURLToPath(import.meta.url), ...process.argv.slice(2).filter((a) => a !== "--catalog")], { stdio: "inherit", env: process.env, cwd: process.cwd() });
+        child.once("error", () => {});
+        setTimeout(() => process.exit(0), 30);
+      }
+    } catch {} finally { busySelf = false; }
+  };
+  const _st = setTimeout(() => { tickSelf().catch(() => {}); }, 10000);
+  const _si = setInterval(() => { tickSelf().catch(() => {}); }, 60000);
+  _st.unref?.(); _si.unref?.();
+}
